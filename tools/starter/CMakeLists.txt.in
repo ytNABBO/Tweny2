@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(@TWENY2_PROJECT_NAME@ LANGUAGES CXX)
+
+set(TWENY2_ROOT [==[@TWENY2_ENGINE_ROOT@]==] CACHE PATH "Path to the Tweny2 source checkout")
+if(NOT EXISTS "${TWENY2_ROOT}/CMakeLists.txt" OR NOT EXISTS "${TWENY2_ROOT}/engine/core/Game.h")
+    message(FATAL_ERROR "TWENY2_ROOT must point to the Tweny2 source checkout. Current value is '${TWENY2_ROOT}'.")
+endif()
+add_subdirectory("${TWENY2_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/tweny2" EXCLUDE_FROM_ALL)
+
+add_executable(tweny2_game main.cpp)
+set_target_properties(tweny2_game PROPERTIES OUTPUT_NAME "${PROJECT_NAME}")
+target_compile_features(tweny2_game PRIVATE cxx_std_17)
+target_link_libraries(tweny2_game PRIVATE Tweny2::App)

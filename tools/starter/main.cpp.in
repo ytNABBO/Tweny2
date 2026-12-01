@@ -1,0 +1,66 @@
+#include <algorithm>
+#include <memory>
+#include <SDL2/SDL.h>
+#include "core/Game.h"
+#include "core/Scene.h"
+
+constexpr int WINDOW_WIDTH = 800;
+constexpr int WINDOW_HEIGHT = 600;
+
+class StarterScene final : public Tweny2::Scene {
+public:
+    StarterScene(Tweny2::Renderer& renderer, const Tweny2::Input& input)
+        : m_renderer(renderer), m_input(input) {}
+
+    void update(float deltaTime) override {
+        const float distance = PLAYER_SPEED * deltaTime;
+        m_x += m_input.actionAxis("move_left", "move_right") * distance;
+        m_y += m_input.actionAxis("move_up", "move_down") * distance;
+
+        int width = WINDOW_WIDTH;
+        int height = WINDOW_HEIGHT;
+        SDL_GetRendererOutputSize(m_renderer.get(), &width, &height);
+        m_x = std::clamp(m_x, 0.0f, std::max(0.0f, width - PLAYER_SIZE));
+        m_y = std::clamp(m_y, 0.0f, std::max(0.0f, height - PLAYER_SIZE));
+    }
+
+    void render() override {
+        m_renderer.setDrawColor(79, 205, 196);
+        m_renderer.fillRect(m_x, m_y, PLAYER_SIZE, PLAYER_SIZE);
+    }
+
+private:
+    static constexpr float PLAYER_SIZE = 48.0f;
+    static constexpr float PLAYER_SPEED = 240.0f;
+
+    Tweny2::Renderer& m_renderer;
+    const Tweny2::Input& m_input;
+    float m_x = (WINDOW_WIDTH - PLAYER_SIZE) / 2.0f;
+    float m_y = (WINDOW_HEIGHT - PLAYER_SIZE) / 2.0f;
+};
+
+class StarterGame final : public Tweny2::Game {
+public:
+    bool init() {
+        if (!Tweny2::Game::init("@TWENY2_PROJECT_NAME@ | WASD to move | Esc to quit", WINDOW_WIDTH, WINDOW_HEIGHT)) {
+            return false;
+        }
+
+        setBackgroundColor(22, 27, 38);
+        m_input.bindAction("move_left", SDL_SCANCODE_A);
+        m_input.bindAction("move_right", SDL_SCANCODE_D);
+        m_input.bindAction("move_up", SDL_SCANCODE_W);
+        m_input.bindAction("move_down", SDL_SCANCODE_S);
+        setScene(std::make_unique<StarterScene>(m_renderer, m_input));
+        return true;
+    }
+};
+
+int main(int, char**) {
+    StarterGame game;
+    if (!game.init()) {
+        return 1;
+    }
+    game.run();
+    return 0;
+}

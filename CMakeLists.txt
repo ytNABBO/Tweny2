@@ -36,26 +36,45 @@ target_link_libraries(Tweny2Engine PUBLIC
     SDL2_image::SDL2_image
 )
 
-add_executable(Tweny2 game/main.cpp)
+add_library(Tweny2App INTERFACE)
+add_library(Tweny2::App ALIAS Tweny2App)
 if(WIN32 AND TARGET SDL2::SDL2main)
-    target_link_libraries(Tweny2 PRIVATE SDL2::SDL2main)
+    target_link_libraries(Tweny2App INTERFACE SDL2::SDL2main)
 endif()
-target_link_libraries(Tweny2 PRIVATE Tweny2::Engine)
+target_link_libraries(Tweny2App INTERFACE Tweny2::Engine)
 
-# On Windows, copy SDL2.dll next to Tweny2.exe when the DLL is new or has changed.
-if(WIN32)
+set(tweny2_top_level OFF)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(tweny2_top_level ON)
+endif()
+option(TWENY2_BUILD_DEMO "Build the Tweny2 example game" ${tweny2_top_level})
+
+if(TWENY2_BUILD_DEMO)
+    add_executable(Tweny2 game/main.cpp)
+    target_link_libraries(Tweny2 PRIVATE Tweny2::App)
+
+    # On Windows, copy SDL2.dll next to Tweny2.exe when the DLL is new or has changed.
+    if(WIN32)
+        add_custom_command(TARGET Tweny2 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:SDL2::SDL2> # Path to the SDL2 DLL.
+            $<TARGET_FILE_DIR:Tweny2> # Directory containing Tweny2.exe.
+            VERBATIM
+        )
+    endif()
+
+    # Copy the assets directory next to the executable after building it.
     add_custom_command(TARGET Tweny2 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:SDL2::SDL2> # Path to the SDL2 DLL.
-        $<TARGET_FILE_DIR:Tweny2> # Directory containing Tweny2.exe.
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:Tweny2>/assets"
         VERBATIM
     )
 endif()
 
-# Copy the assets directory next to the executable after building it.
-add_custom_command(TARGET Tweny2 POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    "$<TARGET_FILE_DIR:Tweny2>/assets"
-    VERBATIM
-)
+if(tweny2_top_level)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
+endif()

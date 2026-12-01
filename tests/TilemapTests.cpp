@@ -1,0 +1,93 @@
+#define SDL_MAIN_HANDLED
+#include "graphics/Tilemap.h"
+#include "physics/Collision.h"
+
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+    void require(bool condition, const std::string& message) {
+        if (!condition) {
+            throw std::runtime_error(message);
+        }
+    }
+
+    void testOverlap(const Tweny2::Tilemap& map) {
+        require(!map.collides(31.5f, 4.0f, 0.5f, 1.0f), "Horizontal edge contact must stay clear");
+        require(map.collides(31.5f, 4.0f, 0.75f, 1.0f), "Horizontal quarter-pixel overlap must collide");
+        require(!map.collides(4.0f, 63.5f, 1.0f, 0.5f), "Vertical edge contact must stay clear");
+        require(map.collides(4.0f, 63.5f, 1.0f, 0.75f), "Vertical quarter-pixel overlap must collide");
+        require(!map.collides(-0.5f, 64.0f, 0.5f, 1.0f), "Contact from outside the map must stay clear");
+        require(map.collides(-0.5f, 64.0f, 0.75f, 1.0f), "Overlap from outside the map must collide");
+        require(!map.collides(96.0f, 0.0f, 1.0f, 1.0f), "A rectangle beyond the map must stay clear");
+        require(!map.collides(33.0f, 4.0f, 0.0f, 1.0f), "A zero-width rectangle must stay clear");
+    }
+
+    void testWallSliding(const Tweny2::Tilemap& map) {
+        Tweny2::AABB body{16.0f, 8.0f, 16.0f, 16.0f};
+        Tweny2::moveWithTilemap(body, 8.0f, 10.0f, map);
+        require(body.x == 16.0f && body.y == 18.0f, "Movement must slide along the wall when X is blocked");
+
+        body = {56.0f, 64.0f, 16.0f, 16.0f};
+        Tweny2::moveWithTilemap(body, 4.0f, -8.0f, map);
+        require(body.x == 60.0f && body.y == 64.0f, "Movement must slide along the wall when Y is blocked");
+    }
+
+    void testInvalidReloads(Tweny2::Tilemap& map) {
+        const char* invalidFiles[] = {
+            "empty.csv", "ragged.csv", "empty-cell.csv", "trailing-comma.csv",
+            "invalid-token.csv", "negative-id.csv", "overflow.csv", "missing.csv"
+        };
+        for (const char* path : invalidFiles) {
+            require(!map.load(path, nullptr, 64, 2), std::string("Expected load to fail for ") + path);
+            require(map.getWidthPixels() == 96 && map.getHeightPixels() == 96,
+                    std::string("Expected the existing dimensions after a failed load of ") + path);
+            require(map.collides(32.0f, 0.0f, 1.0f, 1.0f) && !map.collides(0.0f, 0.0f, 1.0f, 1.0f),
+                    std::string("Expected the existing tiles after a failed load of ") + path);
+        }
+
+        Tweny2::Texture unloadedTexture;
+        require(!map.load("valid.csv", &unloadedTexture, 32, 3), "Expected an unloaded texture to be rejected");
+        require(!map.load("valid.csv", nullptr, 0, 3), "Expected zero tile size to be rejected");
+        require(!map.load("valid.csv", nullptr, 32, 0), "Expected zero tileset columns to be rejected");
+        require(map.collides(32.0f, 0.0f, 1.0f, 1.0f), "Expected the map to survive invalid load arguments");
+    }
+
+    void testSolidTileIDs(Tweny2::Tilemap& map) {
+        require(map.isSolid(2) && !map.isSolid(3), "Expected ID 2 to be solid by default");
+
+        map.setSolidTiles({3, 0, -1});
+        require(map.isSolid(3) && !map.isSolid(2) && !map.isSolid(0) && !map.isSolid(-1),
+                "Only configured positive IDs may be solid");
+        require(map.collides(0.0f, 32.0f, 1.0f, 1.0f) && !map.collides(32.0f, 0.0f, 1.0f, 1.0f),
+                "The configured solid IDs must take effect on the active map");
+
+        require(!map.load("ragged.csv", nullptr, 16, 2), "Expected the ragged reload to fail");
+        require(map.isSolid(3) && !map.isSolid(2), "The configured solid IDs must survive a failed reload");
+        require(map.load("replacement.csv", nullptr, 16, 2), "Expected the replacement map to load");
+        require(map.getWidthPixels() == 32 && map.getHeightPixels() == 16, "Expected the replacement map dimensions");
+        require(map.collides(0.0f, 0.0f, 1.0f, 1.0f) && !map.collides(16.0f, 0.0f, 1.0f, 1.0f),
+                "The configured solid IDs must carry over to the replacement map");
+
+        map.setSolidTiles({});
+        require(!map.collides(0.0f, 0.0f, 32.0f, 16.0f), "An empty solid list must disable tile collisions");
+    }
+}
+
+int main() {
+    try {
+        Tweny2::Tilemap map;
+        require(map.load("valid.csv", nullptr, 32, 3), "Expected a CSV with whitespace and CRLF to load");
+        require(map.getWidthPixels() == 96 && map.getHeightPixels() == 96, "Expected a 3x3 map of 32-pixel tiles");
+        testOverlap(map);
+        testWallSliding(map);
+        testInvalidReloads(map);
+        testSolidTileIDs(map);
+    } catch (const std::exception& error) {
+        std::cerr << "Tilemap test failed. " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
