@@ -11,23 +11,23 @@ namespace Tweny2 {
         public:
             bool load(SDL_Renderer* renderer, const std::string& path); // Loads an image from file (returns false if loading fails)
             
-            void draw(SDL_Renderer* renderer, float x, float y); // Disegna la texture a schermo nella posizione (x, y)
+            void draw(SDL_Renderer* renderer, float x, float y); // Draws the texture on screen at (x, y)
            
-            void drawScaled(SDL_Renderer* renderer, float x, float y, float w, float h);  // Disegna la texture ridimensionata a (w, h) pixel
+            void drawScaled(SDL_Renderer* renderer, float x, float y, float w, float h);  // Draws the texture at size (w, h) in pixels
             
-            void destroy(); // Distrugge la texture e libera la memoria
+            void destroy(); // Destroys the texture and frees its memory
             
-            int getWidth()  const { return m_width; } // Ritorna la larghezza della texture in pixel
+            int getWidth()  const { return m_width; } // Returns the texture width in pixels
             
-            int getHeight() const { return m_height; } // Ritorna l'altezza della texture in pixel
+            int getHeight() const { return m_height; } // Returns the texture height in pixels
             
-            bool isValid()  const { return m_texture != nullptr; } // Ritorna true se la texture è stata caricata correttamente
+            bool isValid()  const { return m_texture != nullptr; } // Returns true if the texture loaded successfully
 
-            SDL_Texture* getSDLTexture() const { return m_texture; } // Ritorna il puntatore alla texture SDL (o nullptr se non caricata)
+            SDL_Texture* getSDLTexture() const { return m_texture; } // Returns the SDL texture pointer (or nullptr if unloaded)
 
         private:
-            SDL_Texture* m_texture = nullptr; // Puntatore alla texture SDL (nullptr = non caricata)
-            int m_width  = 0; // Larghezza in pixel
-            int m_height = 0; // Altezza in pixel
+            SDL_Texture* m_texture = nullptr; // SDL texture pointer (nullptr when unloaded)
+            int m_width  = 0; // Width in pixels
+            int m_height = 0; // Height in pixels
     };
 }

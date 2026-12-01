@@ -12,15 +12,15 @@ namespace Tweny2 {
     }
 
     void Camera::update(float targetX, float targetY, float deltaTime) {
-        // Calcola la posizione ideale — player al centro dello schermo
+        // Calculate the position that centers the player on screen
         float idealX = targetX - m_screenW / 2.0f;
         float idealY = targetY - m_screenH / 2.0f;
 
-        // Avvicina la camera alla posizione ideale gradualmente
+        // Move the camera gradually toward that position
         m_x += (idealX - m_x) * m_smoothSpeed * deltaTime;
         m_y += (idealY - m_y) * m_smoothSpeed * deltaTime;
 
-        // Impedisce alla camera di uscire dai bordi del mondo
+        // Keep the camera within the world bounds
         m_x = SDL_clamp(m_x, 0.0f, (float)(m_worldW - m_screenW));
         m_y = SDL_clamp(m_y, 0.0f, (float)(m_worldH - m_screenH));
     }

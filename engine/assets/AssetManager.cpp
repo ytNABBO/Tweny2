@@ -1,42 +1,42 @@
 #include "AssetManager.h"
 #include <iostream>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
     Texture* AssetManager::loadTexture(SDL_Renderer* renderer, const std::string& name, const std::string& path) {
-        // Controlla se la texture è già in cache — se sì, la restituisce senza ricaricarla
+        // Return the cached texture if it has already been loaded
         auto it = m_textures.find(name);
         if (it != m_textures.end()) {
-            std::cout << "AssetManager: texture '" << name << "' già in cache\n";
+            std::cout << "AssetManager: texture '" << name << "' is already cached\n";
             return &it->second;
         }
 
-        // La texture non è in cache — la carica dal disco
+        // Load the uncached texture from disk
         Texture texture;
         if (!texture.load(renderer, path)) {
-            std::cerr << "AssetManager: impossibile caricare '" << path << "'\n";
+            std::cerr << "AssetManager: could not load '" << path << "'\n";
             return nullptr;
         }
 
-        // Inserisce la texture in cache e restituisce il puntatore
+        // Cache the texture and return a pointer to it
         m_textures[name] = std::move(texture);
 
         return &m_textures[name];
     }
 
     Texture* AssetManager::getTexture(const std::string& name) {
-        // Cerca la texture in cache e la restituisce se trovata
+        // Return the texture if it is in the cache
         auto it = m_textures.find(name);
         if (it != m_textures.end()) {
             return &it->second;
         }
 
-        std::cerr << "AssetManager: texture '" << name << "' non trovata in cache\n";
+        std::cerr << "AssetManager: texture '" << name << "' was not found in the cache\n";
         return nullptr;
     }
     
     void AssetManager::clear() {
-        // Distrugge tutte le texture e svuota la cache
+        // Destroy all textures and empty the cache
         for (auto& pair : m_textures) {
             pair.second.destroy();
         }

@@ -1,35 +1,35 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Gestisce la visuale del gioco — segue il player con smooth lerp
+    // Controls the game view and follows the player using linear interpolation
     class Camera {
         public:
-            // Configura la camera
-            // screenW, screenH — dimensioni dello schermo
-            // worldW, worldH — dimensioni del mondo (in px)
-            // smoothSpeed — velocità di inseguimento
+            // Configure the camera
+            // screenW, screenH — screen dimensions
+            // worldW, worldH — world dimensions in pixels
+            // smoothSpeed — follow speed
             void setup(int screenW, int screenH, int worldW, int worldH, float smoothSpeed = 5.0f);
             
-            // Aggiorna la posizione della camera inseguendo il target con lerp
-            // targetX, targetY — posizione del centro del player
+            // Update the camera by interpolating toward the target
+            // targetX, targetY — position of the player's center
             void update(float targetX, float targetY, float deltaTime);
             
-            float getOffsetX() const { return m_x; } // Ritorna l'offset X da applicare a tutto quello che si disegna
+            float getOffsetX() const { return m_x; } // Returns the horizontal camera offset for drawing
             
-            float getOffsetY() const { return m_y; } // Ritorna l'offset Y da applicare a tutto quello che si disegna
+            float getOffsetY() const { return m_y; } // Returns the vertical camera offset for drawing
 
         private:
-            // Posizione attuale della camera (angolo in alto a sinistra)
+            // Current camera position (top-left corner)
             float m_x = 0.0f;
             float m_y = 0.0f;
 
-            int m_screenW = 800; // Larghezza dello schermo
-            int m_screenH = 600; // Altezza dello schermo
-            int m_worldW = 0; // Larghezza del mondo in pixel
-            int m_worldH = 0; // Altezza del mondo in pixel
-            float m_smoothSpeed = 5.0f; // Velocità di inseguimento
+            int m_screenW = 800; // Screen width
+            int m_screenH = 600; // Screen height
+            int m_worldW = 0; // World width in pixels
+            int m_worldH = 0; // World height in pixels
+            float m_smoothSpeed = 5.0f; // Follow speed
     };
 }

@@ -3,7 +3,7 @@
 #include <sstream>
 #include <iostream>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
     bool Tilemap::load(const std::string& mapPath, Texture* tileset, int tileSize, int tilesetCols) {
         m_tileset = tileset;
@@ -11,17 +11,17 @@ namespace Tweny2 {
         m_tilesetCols = tilesetCols;
         m_map.clear();
 
-        // Apre il file di testo della mappa
+        // Open the map's text file
         std::ifstream file(mapPath);
         if (!file.is_open()) {
-            std::cerr << "Tilemap::load error: impossibile aprire '" << mapPath << "'\n";
+            std::cerr << "Tilemap::load error: cannot open '" << mapPath << "'\n";
             return false;
         }
         
-        // Legge la mappa riga per riga
+        // Read the map line by line
         std::string line;
         while (std::getline(file, line)) {
-            // Salta le righe vuote
+            // Skip empty lines
             if (line.empty()) {
                 continue;
             }
@@ -30,7 +30,7 @@ namespace Tweny2 {
             std::stringstream ss(line);
             std::string token;
 
-            // Ogni riga è una serie di numeri separati da virgola
+            // Each row contains comma-separated numbers
             while (std::getline(ss, token, ',')) {
                 row.push_back(std::stoi(token));
             }
@@ -41,10 +41,9 @@ namespace Tweny2 {
         m_rows = (int)m_map.size();
         m_cols = m_rows > 0 ? (int)m_map[0].size() : 0;
 
-        // Le tile solide di default sono quelle con ID > 0
-        // ID 0 = tile vuota (nessun disegno, nessuna collisione)
-        m_solidTiles = { 2 }; // ID 2 = muro solido
-        std::cout << "Tilemap caricata: " << m_cols << "x" << m_rows << " tile\n";
+        // ID 0 represents an empty tile with no graphics or collision
+        m_solidTiles = { 2 }; // ID 2 is a solid wall tile by default
+        std::cout << "Tilemap loaded: " << m_cols << "x" << m_rows << " tiles\n";
 
         return true;
     }
@@ -54,16 +53,16 @@ namespace Tweny2 {
             for (int col = 0; col < m_cols; col++) {
                 int tileID = m_map[row][col];
                 
-                // Tile vuota — non disegnare nulla
+                // Skip empty tiles
                 if (tileID == 0) {
                     continue;
                 }
 
-                // Calcola la posizione della tile nel tileset
-                int tilesetRow = (tileID - 1) / m_tilesetCols; // -1 perché gli ID partono da 1
+                // Calculate the tile's position in the tileset
+                int tilesetRow = (tileID - 1) / m_tilesetCols; // Subtract 1 because tile IDs start at 1
                 int tilesetCol = (tileID - 1) % m_tilesetCols;
 
-                // srcRect — ritaglio del tileset corrispondente a questo ID
+                // srcRect — region of the tileset for this tile ID
                 SDL_Rect srcRect = {
                     tilesetCol * m_tileSize,
                     tilesetRow * m_tileSize,
@@ -71,7 +70,7 @@ namespace Tweny2 {
                     m_tileSize
                 };
 
-                // dstRect — posizione sullo schermo con offset della camera
+                // dstRect — screen position with the camera offset applied
                 SDL_FRect dstRect = {
                     (float)(col * m_tileSize) - offsetX,
                     (float)(row * m_tileSize) - offsetY,
@@ -93,23 +92,23 @@ namespace Tweny2 {
     }
 
     bool Tilemap::collides(float x, float y, float w, float h) const {
-        // Controlla tutte le tile che il rettangolo tocca
+        // Check every tile the rectangle touches
         int left = (int)(x / m_tileSize);
         int right = (int)((x + w - 1) / m_tileSize);
         int top = (int)(y / m_tileSize);
         int bottom = (int)((y + h - 1) / m_tileSize);
 
-        // Clamp per non uscire dalla mappa
+        // Clamp the tile indices to the map bounds
         left = SDL_max(0, left);
         right = SDL_min(m_cols - 1, right);
         top = SDL_max(0, top);
         bottom = SDL_min(m_rows - 1, bottom);
 
-        // Controlla se almeno una delle tile toccate è solida
+        // Check whether any of the touched tiles are solid
         for (int row = top; row <= bottom; row++) {
             for (int col = left; col <= right; col++) {
                 if (isSolid(m_map[row][col])) {
-                    return true; // Almeno una tile solida trovata
+                    return true; // Found a solid tile
                 }
             }
         }

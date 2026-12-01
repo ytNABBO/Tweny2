@@ -1,26 +1,17 @@
-# Versione minima di CMake richiesta per usare questo file
-# Se l'utente ha una versione più vecchia, CMake si ferma subito con un messaggio chiaro invece di fallire a metà compilazione
+# Require CMake 3.16 or later so older versions fail during configuration.
 cmake_minimum_required(VERSION 3.16)
 
-# Definisce il progetto:
-# - Nome: Tweny2 (diventa anche il nome del .exe finale)
-# - Version: 0.1.0 (major.minor.patch, utile per tracking)
-# - LANGUAGES CXX (solo C++)
+# Set the project name, version, and language. The executable also uses the Tweny2 name.
 project(Tweny2 VERSION 0.1.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17) # Imposta la versione dello standard C++ da usare (C++17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON) # Se il compilatore non supporta C++17, CMake si ferma con errore
+set(CMAKE_CXX_STANDARD 17) # Build with C++17.
+set(CMAKE_CXX_STANDARD_REQUIRED ON) # Require compiler support for C++17.
 
-# Cerca SDL2 installata nel sistema (tramite MSYS2)
-# Se la trova, CMake popola automaticamente due variabili:
-# - SDL2_INCLUDE_DIRS: percorso degli header (.h cioé dichiarazione della funzione)
-# - SDL2_LIBRARIES: percorso della libreria compilata (.dll / .lib cioé il codice della funzione)
-# REQUIRED significa se non la trova, si ferma con errore
+# Find the installed SDL2 and SDL2_image packages. Configuration fails if either is missing.
 find_package(SDL2 REQUIRED)
 find_package(SDL2_image REQUIRED)
 
-# Crea l'eseguibile chiamato "Tweny2" compilando i file elencati
-# Quando si aggiungono altri file .cpp all'engine, bisogna collegarli qui, uno per riga
+# List the source files that build the Tweny2 executable. Add new engine source files here.
 add_executable(Tweny2
     game/main.cpp
     engine/core/Window.cpp
@@ -35,30 +26,25 @@ add_executable(Tweny2
     engine/assets/AssetManager.cpp
 )
 
-# Dice al compilatore dove trovare i file header di SDL2
-# PRIVATE significa che questi "include" servono solo a Tweny2, non ad altri target
+# Make the SDL2 headers available when compiling Tweny2.
 target_include_directories(Tweny2 PRIVATE ${SDL2_INCLUDE_DIRS})
 
-# Collega la libreria SDL2 all'eseguibile.
-# Il compilatore conosce già le funzioni SDL2 grazie agli header, ma senza questa riga non saprebbe dove trovare il codice che le esegue
-# PRIVATE significa che la dipendenza è solo di Tweny2, non viene propagata ad altri
+# Link SDL2 and SDL2_image as private dependencies of Tweny2.
 target_link_libraries(Tweny2 PRIVATE
     ${SDL2_LIBRARIES}
     SDL2_image::SDL2_image
 )
 
-# Su Windows le librerie condivise sono file .dll che devono stare nella stessa cartella dell'eseguibile per poter essere trovate
-# Questo comando copia SDL2.dll accanto a Tweny2.exe dopo ogni build
-# "copy_if_different" evita copie inutili se il file non è cambiato
+# On Windows, copy SDL2.dll next to Tweny2.exe when the DLL is new or has changed.
 if(WIN32)
     add_custom_command(TARGET Tweny2 POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:SDL2::SDL2> # Percorso sorgente: SDL2.dll di MSYS2
-        $<TARGET_FILE_DIR:Tweny2> # Destinazione: cartella di Tweny2.exe
+        $<TARGET_FILE:SDL2::SDL2> # Path to the SDL2 DLL.
+        $<TARGET_FILE_DIR:Tweny2> # Directory containing Tweny2.exe.
     )
 endif()
 
-# Copia la cartella assets nella cartella build dopo ogni compilazione
+# Copy the assets directory next to the executable after building it.
 add_custom_command(TARGET Tweny2 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/assets

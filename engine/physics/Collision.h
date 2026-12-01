@@ -1,18 +1,18 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Rettangolo AABB — definisce la hitbox di un oggetto
+    // An axis-aligned bounding box defines an object's hitbox
     struct AABB {
-        float x = 0.0f; // Posizione orizzontale dell'angolo in alto a sinistra
-        float y = 0.0f; // Posizione verticale dell'angolo in alto a sinistra
-        float w = 0.0f; // Larghezza
-        float h = 0.0f; // Altezza
+        float x = 0.0f; // Horizontal position of the top-left corner
+        float y = 0.0f; // Vertical position of the top-left corner
+        float w = 0.0f; // Width
+        float h = 0.0f; // Height
     };
     
-    bool checkCollision(const AABB& a, const AABB& b); // Controlla se due rettangoli AABB si sovrappongono, (ritorna true se c'è collisione)
+    bool checkCollision(const AABB& a, const AABB& b); // Return true if the two bounding boxes overlap
     
-    void drawAABB(SDL_Renderer* renderer, const AABB& aabb); // Disegna il rettangolo AABB a schermo (utile per debug)
+    void drawAABB(SDL_Renderer* renderer, const AABB& aabb); // Draw the bounding box on screen for debugging
 }
