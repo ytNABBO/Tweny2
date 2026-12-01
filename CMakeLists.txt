@@ -11,9 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON) # Require compiler support for C++17.
 find_package(SDL2 REQUIRED)
 find_package(SDL2_image REQUIRED)
 
-# List the source files that build the Tweny2 executable. Add new engine source files here.
-add_executable(Tweny2
-    game/main.cpp
+add_library(Tweny2Engine STATIC
     engine/core/Window.cpp
     engine/core/Game.cpp
     engine/graphics/Renderer.cpp
@@ -25,15 +23,24 @@ add_executable(Tweny2
     engine/physics/Collision.cpp
     engine/assets/AssetManager.cpp
 )
+add_library(Tweny2::Engine ALIAS Tweny2Engine)
 
-# Make the SDL2 headers available when compiling Tweny2.
-target_include_directories(Tweny2 PRIVATE ${SDL2_INCLUDE_DIRS})
+target_compile_features(Tweny2Engine PUBLIC cxx_std_17)
+target_include_directories(Tweny2Engine PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+    ${SDL2_INCLUDE_DIRS}
+)
 
-# Link SDL2 and SDL2_image as private dependencies of Tweny2.
-target_link_libraries(Tweny2 PRIVATE
-    ${SDL2_LIBRARIES}
+target_link_libraries(Tweny2Engine PUBLIC
+    SDL2::SDL2
     SDL2_image::SDL2_image
 )
+
+add_executable(Tweny2 game/main.cpp)
+if(WIN32 AND TARGET SDL2::SDL2main)
+    target_link_libraries(Tweny2 PRIVATE SDL2::SDL2main)
+endif()
+target_link_libraries(Tweny2 PRIVATE Tweny2::Engine)
 
 # On Windows, copy SDL2.dll next to Tweny2.exe when the DLL is new or has changed.
 if(WIN32)
@@ -41,12 +48,14 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:SDL2::SDL2> # Path to the SDL2 DLL.
         $<TARGET_FILE_DIR:Tweny2> # Directory containing Tweny2.exe.
+        VERBATIM
     )
 endif()
 
 # Copy the assets directory next to the executable after building it.
 add_custom_command(TARGET Tweny2 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/assets
-    $<TARGET_FILE_DIR:Tweny2>/assets
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    "$<TARGET_FILE_DIR:Tweny2>/assets"
+    VERBATIM
 )

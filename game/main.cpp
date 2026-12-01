@@ -1,21 +1,73 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <utility>
 #include <SDL2/SDL.h>
 
-#include "../engine/core/Game.h"
-#include "../engine/graphics/Animation.h"
-#include "../engine/graphics/Tilemap.h"
-#include "../engine/graphics/Camera.h"
-#include "../engine/physics/Collision.h"
+#include "core/Game.h"
+#include "core/Scene.h"
+#include "graphics/Animation.h"
+#include "graphics/Camera.h"
+#include "graphics/Tilemap.h"
+#include "physics/Collision.h"
 
-// -------------------------------------------------------
-// MyGame — the specific game built on top of Tweny2
-// -------------------------------------------------------
-struct Player {
-    float x = 400.0f;
-    float y = 300.0f;
-    float speed = 200.0f;
+class DemoScene final : public Tweny2::Scene {
+    public:
+        DemoScene(Tweny2::Renderer& renderer, const Tweny2::Input& input)
+            : m_renderer(renderer), m_input(input) {}
+
+        bool init(Tweny2::AssetManager& assets, int width, int height) {
+            // CMake copies the assets next to the executable.
+            const std::unique_ptr<char, decltype(&SDL_free)> basePath(SDL_GetBasePath(), SDL_free);
+            if (!basePath) {
+                std::cerr << "Could not locate the demo assets: " << SDL_GetError() << "\n";
+                return false;
+            }
+            const auto assetDirectory = std::filesystem::u8path(basePath.get()) / "assets";
+
+            auto* walkTexture = assets.loadTexture(m_renderer.get(), "player_walk",
+                                                   (assetDirectory / "player_walk.png").u8string());
+            if (!walkTexture) {
+                return false;
+            }
+            m_walkAnim.setup(walkTexture, 4, 0.15f);
+
+            auto* tileset = assets.loadTexture(m_renderer.get(), "tileset",
+                                               (assetDirectory / "tileset.png").u8string());
+            if (!tileset || !m_tilemap.load((assetDirectory / "Map.txt").u8string(), tileset, 32, 3)) {
+                return false;
+            }
+            m_camera.setup(width, height, m_tilemap.getWidthPixels(), m_tilemap.getHeightPixels(), 5.0f);
+            return true;
+        }
+
+        void update(float deltaTime) override {
+            const float distance = PLAYER_SPEED * deltaTime;
+            const float moveX = m_input.actionAxis("move_left", "move_right") * distance;
+            const float moveY = m_input.actionAxis("move_up", "move_down") * distance;
+            Tweny2::moveWithTilemap(m_player, moveX, moveY, m_tilemap);
+
+            m_walkAnim.setPaused(moveX == 0.0f && moveY == 0.0f);
+            m_walkAnim.update(deltaTime);
+            m_camera.update(m_player.x + m_player.w / 2.0f, m_player.y + m_player.h / 2.0f, deltaTime);
+        }
+
+        void render() override {
+            const float cameraX = m_camera.getOffsetX();
+            const float cameraY = m_camera.getOffsetY();
+            m_tilemap.draw(m_renderer.get(), cameraX, cameraY);
+            m_walkAnim.draw(m_renderer.get(), m_player.x - cameraX, m_player.y - cameraY);
+        }
+
+    private:
+        static constexpr float PLAYER_SPEED = 200.0f;
+
+        Tweny2::Renderer& m_renderer;
+        const Tweny2::Input& m_input;
+        Tweny2::AABB m_player{400.0f, 300.0f, 64.0f, 96.0f};
+        Tweny2::Animation m_walkAnim;
+        Tweny2::Tilemap m_tilemap;
+        Tweny2::Camera m_camera;
 };
 
 class MyGame : public Tweny2::Game {
@@ -25,101 +77,20 @@ class MyGame : public Tweny2::Game {
                 return false;
             }
 
-            // CMake copies the assets next to the executable.
-            const std::unique_ptr<char, decltype(&SDL_free)> basePath(SDL_GetBasePath(), SDL_free);
-            if (!basePath) {
-                std::cerr << "Could not locate the demo assets: " << SDL_GetError() << "\n";
-                return false;
-            }
-            const auto assetDirectory = std::filesystem::u8path(basePath.get()) / "assets";
-
-            // Load the walk spritesheet
-            if (!m_assets.loadTexture(m_renderer.get(), "player_walk",
-                                      (assetDirectory / "player_walk.png").u8string())) {
+            auto scene = std::make_unique<DemoScene>(m_renderer, m_input);
+            if (!scene->init(m_assets, width, height)) {
                 return false;
             }
 
-            // Configure the animation — 4 frames, 0.15s per frame
-            m_walkAnim.setup(m_assets.getTexture("player_walk"), 4, 0.15f);
-            // Load the tileset and map
-            if (!m_assets.loadTexture(m_renderer.get(), "tileset",
-                                      (assetDirectory / "tileset.png").u8string())) {
-                return false;
-            }
-            
-            if (!m_tilemap.load((assetDirectory / "Map.txt").u8string(), m_assets.getTexture("tileset"), 32, 3)) {
-                return false;
-            }
-            
-            m_camera.setup(800, 600, m_tilemap.getWidthPixels(), m_tilemap.getHeightPixels(), 5.0f); // Setup the camera
-
+            m_input.bindAction("move_left", SDL_SCANCODE_A);
+            m_input.bindAction("move_right", SDL_SCANCODE_D);
+            m_input.bindAction("move_up", SDL_SCANCODE_W);
+            m_input.bindAction("move_down", SDL_SCANCODE_S);
+            setScene(std::move(scene));
             return true;
         }
-        void onUpdate(float deltaTime) override {
-            float prevX = m_player.x;
-            float prevY = m_player.y;
-            float moveX = 0.0f;
-            float moveY = 0.0f;
-
-            // Horizontal movement — last-input-wins
-            SDL_Scancode hKey = m_input.lastPressed(SDL_SCANCODE_A, SDL_SCANCODE_D);
-            if (hKey == SDL_SCANCODE_A) {
-                moveX -= m_player.speed * deltaTime;
-            }
-            if (hKey == SDL_SCANCODE_D) {
-                moveX += m_player.speed * deltaTime;
-            }
-
-            // Vertical movement — last-input-wins
-            SDL_Scancode vKey = m_input.lastPressed(SDL_SCANCODE_W, SDL_SCANCODE_S);
-            if (vKey == SDL_SCANCODE_W) {
-                moveY -= m_player.speed * deltaTime;
-            }
-            if (vKey == SDL_SCANCODE_S) {
-                moveY += m_player.speed * deltaTime;
-            }
-
-            // Apply X and check collision with tilemap
-            m_player.x += moveX;
-            m_player.x = SDL_clamp(m_player.x, 0.0f, (float)(m_tilemap.getWidthPixels() - 64));
-            if (m_tilemap.collides(m_player.x, prevY, 64.0f, 96.0f)) {
-                m_player.x = prevX;
-            }
-
-            // Apply Y and check collision with tilemap
-            m_player.y += moveY;
-            m_player.y = SDL_clamp(m_player.y, 0.0f, (float)(m_tilemap.getHeightPixels() - 96));
-            if (m_tilemap.collides(m_player.x, m_player.y, 64.0f, 96.0f)) {
-                m_player.y = prevY;
-            }
-
-            // Animate only if the player is moving
-            if (moveX != 0.0f || moveY != 0.0f) {
-                m_walkAnim.setPaused(false);
-            } else {
-                m_walkAnim.setPaused(true);
-            }
-
-            m_walkAnim.update(deltaTime);
-            
-            m_camera.update(m_player.x + 32.0f, m_player.y + 48.0f, deltaTime); // Update camera — follows the player center
-        }
-
-        void onRender() override {
-            m_tilemap.draw(m_renderer.get(), m_camera.getOffsetX(), m_camera.getOffsetY());
-            m_walkAnim.draw(m_renderer.get(), m_player.x - m_camera.getOffsetX(), m_player.y - m_camera.getOffsetY());
-        }
-        
-    private:
-        Player m_player;
-        Tweny2::Animation m_walkAnim; // Walk animation
-        Tweny2::Tilemap m_tilemap; // Game map
-        Tweny2::Camera m_camera; // Game camera
 };
 
-// -------------------------------------------------------
-// MAIN
-// -------------------------------------------------------
 int main(int argc, char* argv[]) {
     MyGame game;
     if (!game.init("Tweny2", 800, 600)) {

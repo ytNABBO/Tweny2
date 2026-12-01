@@ -1,6 +1,9 @@
 #pragma once // Prevent this header from being included more than once in the same file
 
+#include <memory>
+#include <optional>
 #include <SDL2/SDL.h>
+#include "Scene.h"
 #include "../core/Window.h"
 #include "../graphics/Renderer.h"
 #include "../input/Input.h"
@@ -23,12 +26,15 @@ namespace Tweny2 {
             
             void quit() { m_running = false;} // Stops the game loop
             
-            void shutdown(); // Destroys everything and frees memory
+            void shutdown(); // Releases resources after the current callback returns if called during run()
+
+            // Replace the active scene at the start of the next frame. Pass nullptr to clear it.
+            void setScene(std::unique_ptr<Scene> scene);
 
             void setBackgroundColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { m_renderer.setBackgroundColor(r, g, b, a); } // Sets the background color (optional alpha, default 255)
 
         protected:
-            // These functions are called by the loop every frame
+            // Games without an active scene use these frame callbacks.
             virtual void onUpdate(float deltaTime) {}
             virtual void onRender() {}
 
@@ -38,8 +44,14 @@ namespace Tweny2 {
             AssetManager m_assets; // Handles texture loading and caching
 
         private:
+            void runFrames();
+
+            std::unique_ptr<Scene> m_scene;
+            std::optional<std::unique_ptr<Scene>> m_nextScene;
             bool m_sdlInitialized = false;
             bool m_running = false; // Controls whether the game loop should continue
+            bool m_runActive = false;
+            bool m_shutdownRequested = false;
 
             static constexpr float TARGET_FPS  = 60.0f;
             static constexpr float FRAME_TIME  = 1000.0f / TARGET_FPS;

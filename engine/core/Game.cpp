@@ -1,5 +1,6 @@
 #include "Game.h"
 #include <iostream>
+#include <utility>
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
@@ -33,7 +34,28 @@ namespace Tweny2 {
         return true;
     }
 
+    void Game::setScene(std::unique_ptr<Scene> scene) {
+        m_nextScene = std::move(scene);
+    }
+
     void Game::run() {
+        if (m_runActive) {
+            return;
+        }
+
+        m_runActive = true;
+        try {
+            runFrames();
+        } catch (...) {
+            m_runActive = false;
+            shutdown();
+            throw;
+        }
+        m_runActive = false;
+        shutdown();
+    }
+
+    void Game::runFrames() {
         Uint64 lastTime = SDL_GetPerformanceCounter(); // Previous frame time
         const Uint64 perfFreq = SDL_GetPerformanceFrequency(); // Number of "ticks" per second (used to calculate deltaTime)
 
@@ -41,6 +63,11 @@ namespace Tweny2 {
         // GAME LOOP
         // -------------------------------------------------------
         while (m_running) {
+            if (m_nextScene) {
+                auto nextScene = std::move(*m_nextScene);
+                m_nextScene.reset();
+                m_scene = std::move(nextScene);
+            }
 
             // Calculate deltaTime in seconds
             Uint64 now = SDL_GetPerformanceCounter(); // Current time
@@ -54,15 +81,22 @@ namespace Tweny2 {
             
             m_input.update(m_running); // Read input — updates key state and checks for closure
             
-            onUpdate(deltaTime); // Update logic — overridden by the derived class (the game)
-            if (!m_sdlInitialized) {
+            if (m_scene) {
+                m_scene->update(deltaTime);
+            } else {
+                onUpdate(deltaTime);
+            }
+            if (m_shutdownRequested) {
                 break;
             }
 
-            // Draw — clears the frame, calls onRender(), presents the frame
-            m_renderer.clear(); 
-            onRender();
-            if (!m_sdlInitialized) {
+            m_renderer.clear();
+            if (m_scene) {
+                m_scene->render();
+            } else {
+                onRender();
+            }
+            if (m_shutdownRequested) {
                 break;
             }
             m_renderer.present();
@@ -74,16 +108,21 @@ namespace Tweny2 {
                 SDL_Delay(static_cast<Uint32>(FRAME_TIME - elapsed));
             }
         }
-
-        shutdown();
     }
 
     void Game::shutdown() {
-        if (!m_sdlInitialized) {
+        m_running = false;
+        if (m_runActive) {
+            m_shutdownRequested = true;
             return;
         }
 
-        m_running = false;
+        m_shutdownRequested = false;
+        m_nextScene.reset();
+        m_scene.reset();
+        if (!m_sdlInitialized) {
+            return;
+        }
 
         // Cleanup in reverse order of creation
         m_assets.clear();
