@@ -3,23 +3,25 @@
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
+    Game::~Game() {
+        shutdown();
+    }
+
     bool Game::init(const char* title, int width, int height) {
+        if (m_sdlInitialized) {
+            return false;
+        }
+
         // Initialize SDL with video and audio
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
             std::cerr << "SDL_Init error: " << SDL_GetError() << "\n";
-            return false;
-        }
-
-        // Create the window
-        if (!m_window.create(title, width, height)) {
             SDL_Quit();
             return false;
         }
+        m_sdlInitialized = true;
 
-        // Create the renderer connected to the window
-        if (!m_renderer.create(m_window)) {
-            m_window.destroy();
-            SDL_Quit();
+        if (!m_window.create(title, width, height) || !m_renderer.create(m_window)) {
+            shutdown();
             return false;
         }
 
@@ -53,10 +55,16 @@ namespace Tweny2 {
             m_input.update(m_running); // Read input — updates key state and checks for closure
             
             onUpdate(deltaTime); // Update logic — overridden by the derived class (the game)
+            if (!m_sdlInitialized) {
+                break;
+            }
 
             // Draw — clears the frame, calls onRender(), presents the frame
             m_renderer.clear(); 
             onRender();
+            if (!m_sdlInitialized) {
+                break;
+            }
             m_renderer.present();
 
             // Frame cap — waits if the frame was too fast
@@ -71,11 +79,19 @@ namespace Tweny2 {
     }
 
     void Game::shutdown() {
+        if (!m_sdlInitialized) {
+            return;
+        }
+
+        m_running = false;
+
         // Cleanup in reverse order of creation
         m_assets.clear();
         m_renderer.destroy();
         m_window.destroy();
         SDL_Quit();
+        m_sdlInitialized = false;
+        m_input = {};
 
         std::cout << "Tweny2 closed.\n";
     }

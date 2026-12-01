@@ -1,4 +1,8 @@
+#include <filesystem>
 #include <iostream>
+#include <memory>
+#include <SDL2/SDL.h>
+
 #include "../engine/core/Game.h"
 #include "../engine/graphics/Animation.h"
 #include "../engine/graphics/Tilemap.h"
@@ -21,19 +25,29 @@ class MyGame : public Tweny2::Game {
                 return false;
             }
 
+            // CMake copies the assets next to the executable.
+            const std::unique_ptr<char, decltype(&SDL_free)> basePath(SDL_GetBasePath(), SDL_free);
+            if (!basePath) {
+                std::cerr << "Could not locate the demo assets: " << SDL_GetError() << "\n";
+                return false;
+            }
+            const auto assetDirectory = std::filesystem::u8path(basePath.get()) / "assets";
+
             // Load the walk spritesheet
-            if (!m_assets.loadTexture(m_renderer.get(), "player_walk", "assets/player_walk.png")) {
+            if (!m_assets.loadTexture(m_renderer.get(), "player_walk",
+                                      (assetDirectory / "player_walk.png").u8string())) {
                 return false;
             }
 
             // Configure the animation — 4 frames, 0.15s per frame
             m_walkAnim.setup(m_assets.getTexture("player_walk"), 4, 0.15f);
             // Load the tileset and map
-            if (!m_assets.loadTexture(m_renderer.get(), "tileset", "assets/tileset.png")) {
+            if (!m_assets.loadTexture(m_renderer.get(), "tileset",
+                                      (assetDirectory / "tileset.png").u8string())) {
                 return false;
             }
             
-            if (!m_tilemap.load("assets/map.txt", m_assets.getTexture("tileset"), 32, 3)) {
+            if (!m_tilemap.load((assetDirectory / "Map.txt").u8string(), m_assets.getTexture("tileset"), 32, 3)) {
                 return false;
             }
             

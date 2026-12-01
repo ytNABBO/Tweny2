@@ -1,4 +1,5 @@
 #include "Tilemap.h"
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -12,7 +13,7 @@ namespace Tweny2 {
         m_map.clear();
 
         // Open the map's text file
-        std::ifstream file(mapPath);
+        std::ifstream file(std::filesystem::u8path(mapPath));
         if (!file.is_open()) {
             std::cerr << "Tilemap::load error: cannot open '" << mapPath << "'\n";
             return false;

@@ -12,7 +12,12 @@ namespace Tweny2 {
     // Main engine class — handles init, loop, and shutdown
     class Game {
         public:
-            bool init(const char* title, int width, int height); // Initializes SDL, window, renderer, and input (returns false if something fails)
+            Game() = default;
+            virtual ~Game();
+            Game(const Game&) = delete;
+            Game& operator=(const Game&) = delete;
+
+            bool init(const char* title, int width, int height); // Initializes SDL, window, renderer, and input (returns false if already initialized or on failure)
             
             void run(); // Starts the game loop — runs until running is false
             
@@ -33,6 +38,7 @@ namespace Tweny2 {
             AssetManager m_assets; // Handles texture loading and caching
 
         private:
+            bool m_sdlInitialized = false;
             bool m_running = false; // Controls whether the game loop should continue
 
             static constexpr float TARGET_FPS  = 60.0f;
