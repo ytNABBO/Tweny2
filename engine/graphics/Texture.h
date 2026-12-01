@@ -1,15 +1,15 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
 #include <string>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Gestisce il caricamento e il disegno di una texture a schermo
+    // Handles loading and drawing a texture to screen
     class Texture {
         public:
-            bool load(SDL_Renderer* renderer, const std::string& path); // Carica un'immagine da file, (ritorna false se il caricamento fallisce)
+            bool load(SDL_Renderer* renderer, const std::string& path); // Loads an image from file (returns false if loading fails)
             
             void draw(SDL_Renderer* renderer, float x, float y); // Disegna la texture a schermo nella posizione (x, y)
            

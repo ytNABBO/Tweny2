@@ -1,32 +1,32 @@
 #include "Texture.h"
 #include <iostream>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
     bool Texture::load(SDL_Renderer* renderer, const std::string& path) {
-        destroy(); // Distrugge la texture precedente se esiste
+        destroy(); // Destroys the previous texture if it exists
         
-        SDL_Surface* surface = IMG_Load(path.c_str()); // IMG_Load carica l'immagine dal disco e la converte in una SDL_Surface (CPU)
+        SDL_Surface* surface = IMG_Load(path.c_str()); // IMG_Load loads the image from disk and converts it to an SDL_Surface (CPU)
         
-        // Controlla se il caricamento dell'immagine è riuscito
+        // Check if image loading succeeded
         if (!surface) {
             std::cerr << "Texture::load error: " << IMG_GetError() << "\n";
             return false;
         }
 
-        // SDL_CreateTextureFromSurface converte la Surface in una Texture (GPU)
-        // Le texture sono più veloci da disegnare perché stanno nella memoria della GPU
+        // SDL_CreateTextureFromSurface converts the Surface to a Texture (GPU)
+        // Textures are faster to draw because they live in GPU memory
         m_texture = SDL_CreateTextureFromSurface(renderer, surface);
         
-        SDL_FreeSurface(surface); // La surface dopo aver creato la texture non serve più
+        SDL_FreeSurface(surface); // The surface is no longer needed after creating the texture
 
-        // Controlla se la creazione della texture è riuscita
+        // Check if texture creation succeeded
         if (!m_texture) {
             std::cerr << "Texture::load SDL_CreateTextureFromSurface error: " << SDL_GetError() << "\n";
             return false;
         }
         
-        SDL_QueryTexture(m_texture, nullptr, nullptr, &m_width, &m_height); // Salva le dimensioni della texture
+        SDL_QueryTexture(m_texture, nullptr, nullptr, &m_width, &m_height); // Saves the texture dimensions
 
         return true;
     }
@@ -44,7 +44,7 @@ namespace Tweny2 {
     void Texture::destroy() {
         if (m_texture) {
             SDL_DestroyTexture(m_texture);
-            m_texture = nullptr; // Azzera il puntatore dopo la distruzione
+            m_texture = nullptr; // Nulls the pointer after destruction
             m_width   = 0;
             m_height  = 0;
         }

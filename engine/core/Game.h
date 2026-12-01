@@ -1,4 +1,4 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 #include "../core/Window.h"
@@ -7,33 +7,33 @@
 #include "../assets/AssetManager.h"
 #include "../graphics/Texture.h"
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Classe principale dell'engine — gestisce init, loop e shutdown
+    // Main engine class — handles init, loop, and shutdown
     class Game {
         public:
-            bool init(const char* title, int width, int height); // Inizializza SDL, finestra, renderer e input, (ritorna false se qualcosa fallisce)
+            bool init(const char* title, int width, int height); // Initializes SDL, window, renderer, and input (returns false if something fails)
             
-            void run(); // Avvia il game loop — gira finché running è false
+            void run(); // Starts the game loop — runs until running is false
             
-            void quit() { m_running = false;} // Ferma il game loop
+            void quit() { m_running = false;} // Stops the game loop
             
-            void shutdown(); // Distrugge tutto e libera la memoria
+            void shutdown(); // Destroys everything and frees memory
 
-            void setBackgroundColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { m_renderer.setBackgroundColor(r, g, b, a); } // Imposta il colore di sfondo (opzionale alpha, default 255)
+            void setBackgroundColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { m_renderer.setBackgroundColor(r, g, b, a); } // Sets the background color (optional alpha, default 255)
 
         protected:
-            // Queste funzioni vengono chiamate dal loop ogni frame
+            // These functions are called by the loop every frame
             virtual void onUpdate(float deltaTime) {}
             virtual void onRender() {}
 
-            Window m_window; // Finestra SDL
-            Renderer m_renderer; // Renderer SDL
-            Input m_input; // Input tastiera
-            AssetManager m_assets; // Gestisce il caricamento e la cache delle texture
+            Window m_window; // SDL window
+            Renderer m_renderer; // SDL renderer
+            Input m_input; // Keyboard input
+            AssetManager m_assets; // Handles texture loading and caching
 
         private:
-            bool m_running = false; // Controlla se il game loop deve continuare
+            bool m_running = false; // Controls whether the game loop should continue
 
             static constexpr float TARGET_FPS  = 60.0f;
             static constexpr float FRAME_TIME  = 1000.0f / TARGET_FPS;

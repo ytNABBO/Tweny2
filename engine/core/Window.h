@@ -1,23 +1,23 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 #include <string>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Gestisce la finestra SDL — creazione, distruzione e accesso al puntatore interno
+    // Handles the SDL window — creation, destruction, and internal pointer access
     class Window {
         public:
-            bool create(const std::string& title, int width, int height); // Crea la finestra con titolo, larghezza e altezza (ritorna false se la creazione fallisce)
+            bool create(const std::string& title, int width, int height); // Creates the window with title, width, and height (returns false if creation fails)
 
-            void destroy(); // Distrugge la finestra e libera la memoria
+            void destroy(); // Destroys the window and frees memory
 
-            SDL_Window* get() const; // Ritorna il puntatore alla finestra SDL (usato dal Renderer)
+            SDL_Window* get() const; // Returns the SDL window pointer (used by the Renderer)
 
-            bool isValid() const; // Ritorna true se la finestra è stata creata correttamente
+            bool isValid() const; // Returns true if the window was created correctly
 
         private:
-            SDL_Window* m_window = nullptr; // Puntatore alla finestra SDL (nullptr = non creata)
+            SDL_Window* m_window = nullptr; // SDL window pointer (nullptr = not created)
             int m_width  = 0;
             int m_height = 0;
     };

@@ -1,16 +1,16 @@
 #include "Renderer.h"
 #include <iostream>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
     bool Renderer::create(Window& window) {
         m_renderer = SDL_CreateRenderer(
             window.get(),
-            -1, // Usa il primo driver disponibile
-            SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC // Usa la GPU e sincronizza con il refresh del monitor
+            -1, // Use the first available driver
+            SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC // Use GPU and sync with monitor refresh
         );
 
-        // Controlla se la creazione è fallita
+        // Check if creation failed
         if (!m_renderer) {
             std::cerr << "Renderer::create error: " << SDL_GetError() << "\n";
             return false;
@@ -22,7 +22,7 @@ namespace Tweny2 {
     void Renderer::destroy() {
         if (m_renderer) {
             SDL_DestroyRenderer(m_renderer);
-            m_renderer = nullptr; // Azzera il puntatore dopo la distruzione
+            m_renderer = nullptr; // Nulls the pointer after destruction
         }
     }
 
@@ -47,7 +47,7 @@ namespace Tweny2 {
     }
 
     void Renderer::fillRect(float x, float y, float w, float h) {
-        SDL_FRect rect = { x, y, w, h }; // Crea un rettangolo con le coordinate e dimensioni specificate
+        SDL_FRect rect = { x, y, w, h }; // Creates a rectangle with the specified coordinates and dimensions
         SDL_RenderFillRectF(m_renderer, &rect);
     }
 }

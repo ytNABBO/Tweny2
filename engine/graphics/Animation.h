@@ -1,33 +1,33 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 #include "Texture.h"
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Gestisce un'animazione da spritesheet — avanza i frame in base al tempo
+    // Handles animation from spritesheet — advances frames based on time
     class Animation {
         public:
-            // Configura l'animazione
-            // texture — lo spritesheet da cui leggere i frame
-            // frameCount — numero di frame nel spritesheet
-            // frameTime  — secondi per frame
+            // Configure the animation
+            // texture — the spritesheet to read frames from
+            // frameCount — number of frames in the spritesheet
+            // frameTime  — seconds per frame
             void setup(Texture* texture, int frameCount, float frameTime);
             
-            void update(float deltaTime); // Aggiorna il timer e avanza al frame successivo se necessario
+            void update(float deltaTime); // Updates the timer and advances to the next frame if needed
             
-            void draw(SDL_Renderer* renderer, float x, float y); // Disegna il frame corrente nella posizione (x, y)
+            void draw(SDL_Renderer* renderer, float x, float y); // Draws the current frame at position (x, y)
             
-            void reset(); // Resetta l'animazione al primo frame
+            void reset(); // Resets the animation to the first frame
             
-            void setPaused(bool paused) { m_paused = paused; } // Mette in pausa o riprende l'animazione
+            void setPaused(bool paused) { m_paused = paused; } // Pauses or resumes the animation
         
         private:
-            Texture* m_texture = nullptr; // Spritesheet da cui leggere i frame
-            int m_frameCount = 1; // Numero totale di frame
-            int m_currentFrame = 0; // Frame corrente
-            float m_frameTime = 0.15f; // Secondi per frame
-            float m_timer = 0.0f; // Timer accumulato
-            bool m_paused = false; // Se true, l'animazione non avanza
+            Texture* m_texture = nullptr; // Spritesheet to read frames from
+            int m_frameCount = 1; // Total number of frames
+            int m_currentFrame = 0; // Current frame
+            float m_frameTime = 0.15f; // Seconds per frame
+            float m_timer = 0.0f; // Accumulated timer
+            bool m_paused = false; // If true, animation does not advance
     };
 }

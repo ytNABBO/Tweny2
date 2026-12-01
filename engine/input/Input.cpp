@@ -1,11 +1,11 @@
 #include "Input.h"
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
     void Input::update(bool& running) {
         SDL_Event event;
 
-        // Processa tutti gli eventi in coda
+        // Process all events in the queue
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
                 running = false;
@@ -17,11 +17,11 @@ namespace Tweny2 {
                 }
 
                 m_keys[event.key.keysym.scancode] = true;
-                m_order[event.key.keysym.scancode] = ++m_counter; // Aggiorna l'ordine di pressione — il contatore aumenta ad ogni tasto premuto
+                m_order[event.key.keysym.scancode] = ++m_counter; // Update press order — counter increases on every key press
             }
             if (event.type == SDL_KEYUP) {
                 m_keys[event.key.keysym.scancode] = false;
-                m_order[event.key.keysym.scancode] = 0; // Azzera l'ordine quando il tasto viene rilasciato
+                m_order[event.key.keysym.scancode] = 0; // Reset order when key is released
             }
         }
     }
@@ -30,12 +30,12 @@ namespace Tweny2 {
         bool aDown = m_keys[keyA];
         bool bDown = m_keys[keyB];
 
-        // Se nessuno dei due è premuto, ritorna SDL_SCANCODE_UNKNOWN
+        // If neither is pressed, return SDL_SCANCODE_UNKNOWN
         if (!aDown && !bDown) {
             return SDL_SCANCODE_UNKNOWN;
         }
 
-        // Se solo uno è premuto, ritorna quello
+        // If only one is pressed, return that one
         if (aDown && !bDown) {
             return keyA;
         }
@@ -43,6 +43,6 @@ namespace Tweny2 {
             return keyB;
         }
         
-        return (m_order[keyA] > m_order[keyB]) ? keyA : keyB; // Entrambi premuti — ritorna quello con premuto più di recente
+        return (m_order[keyA] > m_order[keyB]) ? keyA : keyB; // Both pressed — return the one pressed more recently
     }
 }

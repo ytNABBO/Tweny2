@@ -6,7 +6,7 @@
 #include "../engine/physics/Collision.h"
 
 // -------------------------------------------------------
-// MyGame — il gioco specifico costruito sopra Tweny2
+// MyGame — the specific game built on top of Tweny2
 // -------------------------------------------------------
 struct Player {
     float x = 400.0f;
@@ -21,14 +21,14 @@ class MyGame : public Tweny2::Game {
                 return false;
             }
 
-            // Carica lo spritesheet di camminata
+            // Load the walk spritesheet
             if (!m_assets.loadTexture(m_renderer.get(), "player_walk", "assets/player_walk.png")) {
                 return false;
             }
 
-            // Configura l'animazione — 4 frame, 0.15s per frame
+            // Configure the animation — 4 frames, 0.15s per frame
             m_walkAnim.setup(m_assets.getTexture("player_walk"), 4, 0.15f);
-            // Carica il tileset e la mappa
+            // Load the tileset and map
             if (!m_assets.loadTexture(m_renderer.get(), "tileset", "assets/tileset.png")) {
                 return false;
             }
@@ -37,7 +37,7 @@ class MyGame : public Tweny2::Game {
                 return false;
             }
             
-            m_camera.setup(800, 600, m_tilemap.getWidthPixels(), m_tilemap.getHeightPixels(), 5.0f); // Configura la camera
+            m_camera.setup(800, 600, m_tilemap.getWidthPixels(), m_tilemap.getHeightPixels(), 5.0f); // Setup the camera
 
             return true;
         }
@@ -47,7 +47,7 @@ class MyGame : public Tweny2::Game {
             float moveX = 0.0f;
             float moveY = 0.0f;
 
-            // Movimento orizzontale — last-input-wins
+            // Horizontal movement — last-input-wins
             SDL_Scancode hKey = m_input.lastPressed(SDL_SCANCODE_A, SDL_SCANCODE_D);
             if (hKey == SDL_SCANCODE_A) {
                 moveX -= m_player.speed * deltaTime;
@@ -56,7 +56,7 @@ class MyGame : public Tweny2::Game {
                 moveX += m_player.speed * deltaTime;
             }
 
-            // Movimento verticale — last-input-wins
+            // Vertical movement — last-input-wins
             SDL_Scancode vKey = m_input.lastPressed(SDL_SCANCODE_W, SDL_SCANCODE_S);
             if (vKey == SDL_SCANCODE_W) {
                 moveY -= m_player.speed * deltaTime;
@@ -65,21 +65,21 @@ class MyGame : public Tweny2::Game {
                 moveY += m_player.speed * deltaTime;
             }
 
-            // Applica X e controlla collisione con tilemap
+            // Apply X and check collision with tilemap
             m_player.x += moveX;
             m_player.x = SDL_clamp(m_player.x, 0.0f, (float)(m_tilemap.getWidthPixels() - 64));
             if (m_tilemap.collides(m_player.x, prevY, 64.0f, 96.0f)) {
                 m_player.x = prevX;
             }
 
-            // Applica Y e controlla collisione con tilemap
+            // Apply Y and check collision with tilemap
             m_player.y += moveY;
             m_player.y = SDL_clamp(m_player.y, 0.0f, (float)(m_tilemap.getHeightPixels() - 96));
             if (m_tilemap.collides(m_player.x, m_player.y, 64.0f, 96.0f)) {
                 m_player.y = prevY;
             }
 
-            // Anima solo se il player si sta muovendo
+            // Animate only if the player is moving
             if (moveX != 0.0f || moveY != 0.0f) {
                 m_walkAnim.setPaused(false);
             } else {
@@ -88,7 +88,7 @@ class MyGame : public Tweny2::Game {
 
             m_walkAnim.update(deltaTime);
             
-            m_camera.update(m_player.x + 32.0f, m_player.y + 48.0f, deltaTime); // Aggiorna la camera — insegue il centro del player
+            m_camera.update(m_player.x + 32.0f, m_player.y + 48.0f, deltaTime); // Update camera — follows the player center
         }
 
         void onRender() override {
@@ -98,9 +98,9 @@ class MyGame : public Tweny2::Game {
         
     private:
         Player m_player;
-        Tweny2::Animation m_walkAnim; // Animazione di camminata
-        Tweny2::Tilemap m_tilemap; // Mappa di gioco
-        Tweny2::Camera m_camera; // Camera del gioco
+        Tweny2::Animation m_walkAnim; // Walk animation
+        Tweny2::Tilemap m_tilemap; // Game map
+        Tweny2::Camera m_camera; // Game camera
 };
 
 // -------------------------------------------------------

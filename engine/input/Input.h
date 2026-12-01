@@ -1,21 +1,21 @@
-#pragma once // Evita che questo header venga incluso più volte nello stesso file
+#pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
-    // Gestisce la tastiera — aggiorna lo stato dei tasti ogni frame
+    // Handles the keyboard — updates key state every frame
     class Input {
         public:
-            void update(bool& running);  // Processa tutti gli eventi in coda — va chiamata ogni frame
+            void update(bool& running);  // Processes all events in the queue — should be called every frame
             
-            bool isKeyDown(SDL_Scancode key) const { return m_keys[key]; } // Ritorna true se il tasto è premuto in questo momento
+            bool isKeyDown(SDL_Scancode key) const { return m_keys[key]; } // Returns true if the key is pressed right now
             
-            SDL_Scancode lastPressed(SDL_Scancode keyA, SDL_Scancode keyB) const; // Ritorna l'ultimo tasto premuto tra i due
+            SDL_Scancode lastPressed(SDL_Scancode keyA, SDL_Scancode keyB) const; // Returns the last key pressed between the two
 
         private:
-            bool m_keys[SDL_NUM_SCANCODES] = {}; // Stato di ogni tasto — true = premuto
-            int m_order[SDL_NUM_SCANCODES] = {}; // Ordine di pressione — numero più alto = premuto più di recente
-            int m_counter = 0;                   // Contatore globale — aumenta ad ogni tasto premuto
+            bool m_keys[SDL_NUM_SCANCODES] = {}; // State of every key — true = pressed
+            int m_order[SDL_NUM_SCANCODES] = {}; // Press order — higher number = pressed more recently
+            int m_counter = 0;                   // Global counter — increases on every key press
     };
 }

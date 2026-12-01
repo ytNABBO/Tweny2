@@ -1,6 +1,6 @@
 #include "Animation.h"
 
-// Evita conflitti di nomi con altre librerie
+// Avoid name conflicts with other libraries
 namespace Tweny2 {
     void Animation::setup(Texture* texture, int frameCount, float frameTime) {
         m_texture = texture;
@@ -11,39 +11,39 @@ namespace Tweny2 {
     }
 
     void Animation::update(float deltaTime) {
-        // Se l'animazione è in pausa o non c'è una texture, non fare nulla
+        // If animation is paused or there is no texture, do nothing
         if (m_paused || !m_texture) {
             return;
         }
 
         m_timer += deltaTime;
 
-        // Quando il timer supera frameTime, avanza al frame successivo
+        // When timer exceeds frameTime, advance to next frame
         if (m_timer >= m_frameTime) {
             m_timer = 0.0f;
-            m_currentFrame = (m_currentFrame + 1) % m_frameCount; // % frameCount per tornare al primo frame dopo l'ultimo
+            m_currentFrame = (m_currentFrame + 1) % m_frameCount; // % frameCount to return to first frame after last
         }
     }
 
     void Animation::draw(SDL_Renderer* renderer, float x, float y) {
-        // Se non c'è una texture, non disegnare nulla
+        // If there is no texture, draw nothing
         if (!m_texture) {
             return;
         }
 
-        // Larghezza di un singolo frame = larghezza totale / numero di frame
+        // Width of a single frame = total width / number of frames
         int frameWidth = m_texture->getWidth() / m_frameCount;
         int frameHeight = m_texture->getHeight();
 
-        // Il ritaglio dello spritesheet corrispondente al frame corrente
+        // The spritesheet crop corresponding to the current frame
         SDL_Rect srcRect = {
-            m_currentFrame * frameWidth, // x = frame corrente * larghezza di un frame
+            m_currentFrame * frameWidth, // x = current frame * frame width
             0,
             frameWidth,
             frameHeight
         };
 
-        // Dove disegnare sullo schermo
+        // Where to draw on screen
         SDL_FRect dstRect = {
             x,
             y,
