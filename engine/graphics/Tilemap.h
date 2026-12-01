@@ -10,16 +10,21 @@ namespace Tweny2 {
     // Handles a tile map — loading, drawing, and collisions
     class Tilemap {
         public:
-            // Loads the map from a text file and the tileset from an image
-            // tileSize — size of each tile in px
+            // Load a CSV map using an existing tileset texture, or pass nullptr for a collision-only map.
+            // The texture must outlive the map. A failed load preserves the current map.
+            // tileSize — width and height of a tile in pixels
             // tilesetCols — number of columns in the tileset
             bool load(const std::string& mapPath, Texture* tileset, int tileSize, int tilesetCols);
             
             void draw(SDL_Renderer* renderer, float offsetX = 0.0f, float offsetY = 0.0f); // Draws the entire map to screen
+
+            // Set the positive tile IDs that block movement. The default is ID 2.
+            // The selection persists across loads. An empty list disables tile collisions.
+            void setSolidTiles(std::vector<int> tileIDs);
+
+            bool isSolid(int tileID) const; // Returns true if the tile ID is solid
             
-            bool isSolid(int tileID) const; // Returns true if the tile at that position is solid (blocks movement)
-            
-            bool collides(float x, float y, float w, float h) const; // Returns true if the AABB rectangle collides with a solid tile
+            bool collides(float x, float y, float w, float h) const; // Returns true if the rectangle overlaps a solid tile
             
             int getWidthPixels()  const { return m_cols * m_tileSize; } // Returns map width in px
             
@@ -33,8 +38,6 @@ namespace Tweny2 {
             int m_rows = 0; // Number of map rows
             int m_cols = 0; // Number of map columns
 
-            // Tile IDs considered solid — the player cannot cross them
-            // 0 = empty tile (transparent), others depend on the tileset
-            std::vector<int> m_solidTiles;
+            std::vector<int> m_solidTiles{2};
     };
 }
