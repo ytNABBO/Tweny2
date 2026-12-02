@@ -3,6 +3,7 @@
 #include <SDL2/SDL.h>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Tweny2 {
     class TilemapData;
@@ -34,6 +35,8 @@ namespace Tweny2Editor {
         SDL_Rect redoButton{};
         SDL_Rect fitButton{};
         SDL_Rect gridButton{};
+        SDL_Rect playButton{};
+        SDL_Rect solidButton{};
         int paletteColumns = 0;
         int visiblePaletteRows = 0;
     };
@@ -49,6 +52,9 @@ namespace Tweny2Editor {
         float panY = 0.0f;
         SDL_Point hoverTile{-1, -1};
         bool hasDocument = false;
+        bool playing = false;
+        SDL_FRect playtestBody{};
+        std::vector<int> solidTiles{2};
         bool grid = true;
         bool dirty = false;
         bool canUndo = false;

@@ -16,6 +16,9 @@ namespace Tweny2 {
             // tileSize — width and height of a tile in pixels
             // tilesetCols — number of columns in the tileset
             bool load(const std::string& mapPath, Texture* tileset, int tileSize, int tilesetCols);
+
+            // Load a snapshot of an in-memory map with the same texture and tile sizing rules.
+            bool load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols);
             
             void draw(SDL_Renderer* renderer, float offsetX = 0.0f, float offsetY = 0.0f); // Draws the entire map to screen
 
@@ -32,6 +35,8 @@ namespace Tweny2 {
             int getHeightPixels() const { return m_map.rows() * m_tileSize; } // Returns map height in px
 
         private:
+            void applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols);
+
             TilemapData m_map;
             Texture* m_tileset = nullptr; // Tileset — texture pointer (does not own it)
             int m_tileSize = 32; // Size of each tile in pixels

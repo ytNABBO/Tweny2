@@ -4,40 +4,57 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <utility>
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
+    namespace {
+        struct LoadLimits {
+            int maxTileId;
+            int maxDimension;
+        };
+
+        std::optional<LoadLimits> validateLoadOptions(Texture* tileset, int tileSize, int tilesetCols) {
+            if (tileSize <= 0 || tilesetCols <= 0) {
+                std::cerr << "Tilemap::load error: tile size and tileset column count must be positive\n";
+                return std::nullopt;
+            }
+
+            int maxTileId = std::numeric_limits<int>::max();
+            if (tileset) {
+                if (!tileset->isValid()) {
+                    std::cerr << "Tilemap::load error: the supplied tileset texture has not been loaded\n";
+                    return std::nullopt;
+                }
+                const int tilesetRows = tileset->getHeight() / tileSize;
+                if (tilesetRows == 0 || tilesetCols > tileset->getWidth() / tileSize) {
+                    std::cerr << "Tilemap::load error: the tile size and column count do not fit the tileset texture\n";
+                    return std::nullopt;
+                }
+                if (tilesetRows <= maxTileId / tilesetCols) {
+                    maxTileId = tilesetRows * tilesetCols;
+                }
+            }
+
+            return LoadLimits{maxTileId, std::numeric_limits<int>::max() / tileSize};
+        }
+    }
+
     bool Tilemap::load(const std::string& mapPath, Texture* tileset, int tileSize, int tilesetCols) {
         if (mapPath.empty() || mapPath.find('\0') != std::string::npos) {
             std::cerr << "Tilemap::load error: expected a non-empty map path without null bytes\n";
             return false;
         }
-        if (tileSize <= 0 || tilesetCols <= 0) {
-            std::cerr << "Tilemap::load error: tile size and tileset column count must be positive\n";
+        const auto limits = validateLoadOptions(tileset, tileSize, tilesetCols);
+        if (!limits) {
             return false;
         }
 
-        int maxTileId = std::numeric_limits<int>::max();
-        if (tileset) {
-            if (!tileset->isValid()) {
-                std::cerr << "Tilemap::load error: the supplied tileset texture has not been loaded\n";
-                return false;
-            }
-            const int tilesetRows = tileset->getHeight() / tileSize;
-            if (tilesetRows == 0 || tilesetCols > tileset->getWidth() / tileSize) {
-                std::cerr << "Tilemap::load error: the tile size and column count do not fit the tileset texture\n";
-                return false;
-            }
-            if (tilesetRows <= maxTileId / tilesetCols) {
-                maxTileId = tilesetRows * tilesetCols;
-            }
-        }
-
+        TilemapData map;
         try {
             std::string error;
-            const int maxDimension = std::numeric_limits<int>::max() / tileSize;
-            if (!m_map.load(std::filesystem::u8path(mapPath), maxTileId, maxDimension, error)) {
+            if (!map.load(std::filesystem::u8path(mapPath), limits->maxTileId, limits->maxDimension, error)) {
                 std::cerr << "Tilemap::load error: " << error << '\n';
                 return false;
             }
@@ -46,12 +63,46 @@ namespace Tweny2 {
             return false;
         }
 
+        applyLoadedMap(std::move(map), tileset, tileSize, tilesetCols);
+        return true;
+    }
+
+    bool Tilemap::load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols) {
+        const auto limits = validateLoadOptions(tileset, tileSize, tilesetCols);
+        if (!limits) {
+            return false;
+        }
+        if (data.columns() == 0 || data.rows() == 0) {
+            std::cerr << "Tilemap::load error: the map data is empty\n";
+            return false;
+        }
+        if (data.columns() > limits->maxDimension || data.rows() > limits->maxDimension) {
+            std::cerr << "Tilemap::load error: map dimensions are too large\n";
+            return false;
+        }
+        if (tileset) {
+            for (int row = 0; row < data.rows(); ++row) {
+                for (int column = 0; column < data.columns(); ++column) {
+                    const int tileId = data.tileAt(column, row);
+                    if (tileId > limits->maxTileId) {
+                        std::cerr << "Tilemap::load error: tile ID " << tileId << " at row " << row + 1
+                                  << ", column " << column + 1 << " is outside the tileset\n";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        applyLoadedMap(data, tileset, tileSize, tilesetCols);
+        return true;
+    }
+
+    void Tilemap::applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols) {
+        m_map = std::move(data);
         m_tileset = tileset;
         m_tileSize = tileSize;
         m_tilesetCols = tilesetCols;
         std::cout << "Tilemap loaded: " << m_map.columns() << "x" << m_map.rows() << " tiles\n";
-
-        return true;
     }
 
     void Tilemap::draw(SDL_Renderer* renderer, float offsetX, float offsetY) {

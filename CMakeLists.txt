@@ -80,6 +80,7 @@ if(TWENY2_BUILD_EDITOR)
         tools/editor/EditorDialog.cpp
         tools/editor/EditorView.cpp
         tools/editor/MapDocument.cpp
+        tools/editor/Playtest.cpp
     )
     target_link_libraries(Tweny2Editor PRIVATE Tweny2::App)
 endif()

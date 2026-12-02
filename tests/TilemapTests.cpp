@@ -6,6 +6,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -99,6 +100,35 @@ namespace {
         require(map.getWidthPixels() == 64 && map.getHeightPixels() == 32, "Expected the editor dimensions in the runtime");
         require(map.collides(32.0f, 0.0f, 1.0f, 1.0f), "Expected the exported solid tile in the runtime map");
     }
+
+    void testInMemorySnapshot() {
+        std::string error;
+        Tweny2::TilemapData data;
+        require(data.create(2, 1, error), "Expected a new in-memory grid");
+        require(data.setTile(1, 0, 7), "Expected a painted tile in the grid");
+
+        Tweny2::Tilemap map;
+        map.setSolidTiles({7});
+        require(map.load(data, nullptr, 16, 1), "Expected a collision-only map from memory");
+        require(data.setTile(1, 0, 0) && data.setTile(0, 0, 7), "Expected to edit the source grid");
+
+        const Tweny2::TilemapData empty;
+        Tweny2::Texture unloadedTexture;
+        require(!map.load(empty, nullptr, 16, 1), "Expected empty in-memory map data to fail");
+        require(!map.load(data, nullptr, std::numeric_limits<int>::max(), 1),
+                "Expected pixel dimensions that overflow an int to fail");
+        require(!map.load(data, nullptr, 0, 1), "Expected a zero tile size to fail");
+        require(!map.load(data, nullptr, 16, 0), "Expected zero tileset columns to fail");
+        require(!map.load(data, &unloadedTexture, 16, 1), "Expected an unloaded tileset to fail");
+        require(map.getWidthPixels() == 32 && map.getHeightPixels() == 16,
+                "Expected failed loads to preserve map dimensions");
+        require(map.collides(16.0f, 0.0f, 1.0f, 1.0f) && !map.collides(0.0f, 0.0f, 1.0f, 1.0f),
+                "The active snapshot must preserve the original data and custom solid tile ID");
+
+        require(map.load(data, nullptr, 16, 1), "Expected a refreshed snapshot");
+        require(map.collides(0.0f, 0.0f, 1.0f, 1.0f) && !map.collides(16.0f, 0.0f, 1.0f, 1.0f),
+                "A successful reload must reflect the new data and reuse the custom solid tile ID");
+    }
 }
 
 int main() {
@@ -111,6 +141,7 @@ int main() {
         testInvalidReloads(map);
         testSolidTileIDs(map);
         testEditedMapRoundTrip();
+        testInMemorySnapshot();
     } catch (const std::exception& error) {
         std::cerr << "Tilemap test failed. " << error.what() << '\n';
         return 1;

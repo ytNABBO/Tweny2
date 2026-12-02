@@ -44,6 +44,10 @@ Use `./build/Tweny2Editor.exe` on Windows. Select a tile in the palette, then us
 
 Map files use the same CSV format as `Tilemap::load()`. Pass the same tile size and tileset column count when loading the map in your game. By default, the editor uses every full tile column in the image. Use `--tileset-columns COUNT` to use a narrower atlas layout. Tile ID 0 is empty and other IDs run left to right across the atlas, starting at 1.
 
+Use **Play** or **F5** to test the current map, including unsaved edits. Move with **WASD** or the arrow keys. Press **Escape** or **F5** to return to editing. Move the pointer over a walkable tile before pressing **F5** to start there.
+
+Select a tile in the palette and use **Solid** to toggle whether it blocks movement in Play mode. The preview starts with tile ID 2 solid each time you open or create a map. CSV files store tile IDs. Use `Tilemap::setSolidTiles()` in your game to configure its collision IDs.
+
 ## Build the engine and run the sample
 
 ```sh

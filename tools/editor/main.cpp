@@ -1,6 +1,7 @@
 #include "EditorDialog.h"
 #include "EditorView.h"
 #include "MapDocument.h"
+#include "Playtest.h"
 #include "graphics/Texture.h"
 
 #include <algorithm>
@@ -118,17 +119,33 @@ namespace {
 
         bool run() {
             while (m_running) {
-                m_view.hoverTile = tileAt(m_pointer);
+                m_view.hoverTile = m_view.playing ? SDL_Point{-1, -1} : tileAt(m_pointer);
                 m_view.dirty = m_document.dirty();
                 m_view.canUndo = m_document.canUndo();
                 m_view.canRedo = m_document.canRedo();
                 auto* texture = m_tileset ? m_tileset->getSDLTexture() : nullptr;
-                drawEditor(m_renderer.get(), texture, m_document.map(), m_layout, m_view);
+                if (m_view.playing) {
+                    updatePlaytest();
+                    auto preview = m_view;
+                    preview.zoom = m_playtest.zoom();
+                    preview.panX = m_playtest.panX();
+                    preview.panY = m_playtest.panY();
+                    preview.playtestBody = m_playtest.body();
+                    drawEditor(m_renderer.get(), texture, m_document.map(), m_layout, preview);
+                } else {
+                    drawEditor(m_renderer.get(), texture, m_document.map(), m_layout, m_view);
+                }
                 m_dialog.draw(m_renderer.get(), m_layout.width, m_layout.height);
                 SDL_RenderPresent(m_renderer.get());
 
                 SDL_Event event;
-                if (SDL_WaitEvent(&event) == 0) {
+                if (m_view.playing) {
+                    const double frameMilliseconds = secondsSincePlayTick(SDL_GetPerformanceCounter()) * 1000.0;
+                    const int wait = static_cast<int>(std::clamp(16.0 - frameMilliseconds, 0.0, 16.0));
+                    if (SDL_WaitEventTimeout(&event, wait) == 0) {
+                        continue;
+                    }
+                } else if (SDL_WaitEvent(&event) == 0) {
                     std::cerr << "Could not read editor events: " << SDL_GetError() << '\n';
                     return false;
                 }
@@ -192,6 +209,7 @@ namespace {
             m_view.tileCount = tileCount;
             m_view.selectedTile = 1;
             m_view.paletteRow = 0;
+            m_view.solidTiles = {2};
             m_view.fileName = std::move(fileName);
             m_view.status = creating ? "New map. Save to write the CSV." : "Map opened.";
             fitMap();
@@ -223,6 +241,9 @@ namespace {
             scrollPalette(0);
             if (m_view.hasDocument) {
                 clampPan();
+            }
+            if (m_view.playing) {
+                m_playtest.setViewport(m_layout.canvas);
             }
         }
 
@@ -281,6 +302,68 @@ namespace {
             m_drag = Drag::None;
             m_dragButton = 0;
             m_lastPainted = {-1, -1};
+        }
+
+        void toggleSolid() {
+            const int tile = m_view.selectedTile;
+            if (tile <= 0) {
+                return;
+            }
+            auto& solidTiles = m_view.solidTiles;
+            const auto entry = std::find(solidTiles.begin(), solidTiles.end(), tile);
+            if (entry == solidTiles.end()) {
+                solidTiles.push_back(tile);
+                m_view.status = "Tile " + std::to_string(tile) + " blocks movement in Play mode.";
+            } else {
+                solidTiles.erase(entry);
+                m_view.status = "Tile " + std::to_string(tile) + " is walkable in Play mode.";
+            }
+        }
+
+        void startPlaytest() {
+            if (!m_view.hasDocument) {
+                return;
+            }
+            stopDrag();
+            m_spaceDown = false;
+            SDL_GetMouseState(&m_pointer.x, &m_pointer.y);
+            std::string error;
+            if (!m_playtest.start(m_document.map(), m_view.tileSize, m_view.solidTiles, tileAt(m_pointer),
+                                  m_layout.canvas, error)) {
+                m_view.status = std::move(error);
+                return;
+            }
+            m_view.playing = true;
+            m_view.status.clear();
+            m_lastPlayTick = SDL_GetPerformanceCounter();
+        }
+
+        void stopPlaytest() {
+            m_view.playing = false;
+            m_playtest = {};
+            m_view.status = "Playtest stopped.";
+        }
+
+        double secondsSincePlayTick(Uint64 now) const {
+            return static_cast<double>(now - m_lastPlayTick) / SDL_GetPerformanceFrequency();
+        }
+
+        void updatePlaytest() {
+            const auto now = SDL_GetPerformanceCounter();
+            const auto elapsed = secondsSincePlayTick(now);
+            m_lastPlayTick = now;
+            float moveX = 0.0f;
+            float moveY = 0.0f;
+            if (SDL_GetKeyboardFocus() == m_window.get()) {
+                const auto* keys = SDL_GetKeyboardState(nullptr);
+                const bool right = keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT];
+                const bool left = keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT];
+                const bool down = keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
+                const bool up = keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
+                moveX = static_cast<float>(right - left);
+                moveY = static_cast<float>(down - up);
+            }
+            m_playtest.step(moveX, moveY, static_cast<float>(elapsed));
         }
 
         bool save() {
@@ -462,6 +545,10 @@ namespace {
                 return;
             }
             if (button.button == SDL_BUTTON_LEFT) {
+                if (SDL_PointInRect(&m_pointer, &m_layout.playButton)) {
+                    startPlaytest();
+                    return;
+                }
                 if (SDL_PointInRect(&m_pointer, &m_layout.newButton)) {
                     startDialog(FileDialogMode::New);
                     return;
@@ -479,6 +566,10 @@ namespace {
                 return;
             }
             if (button.button == SDL_BUTTON_LEFT) {
+                if (SDL_PointInRect(&m_pointer, &m_layout.solidButton)) {
+                    toggleSolid();
+                    return;
+                }
                 if (SDL_PointInRect(&m_pointer, &m_layout.saveButton)) {
                     save();
                     return;
@@ -601,6 +692,7 @@ namespace {
                     }
                     break;
                 case SDLK_y: if (shortcut) { redo(); } break;
+                case SDLK_F5: startPlaytest(); break;
                 case SDLK_f: stopDrag(); fitMap(); break;
                 case SDLK_g: m_view.grid = !m_view.grid; break;
             }
@@ -619,6 +711,20 @@ namespace {
                     stopDrag();
                     m_spaceDown = false;
                 }
+            }
+            if (m_view.playing) {
+                if (event.type == SDL_KEYDOWN && event.key.repeat == 0 &&
+                    (event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_F5)) {
+                    stopPlaytest();
+                } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
+                    m_pointer = {event.button.x, event.button.y};
+                    if (SDL_PointInRect(&m_pointer, &m_layout.playButton)) {
+                        stopPlaytest();
+                    }
+                } else if (event.type == SDL_MOUSEMOTION) {
+                    m_pointer = {event.motion.x, event.motion.y};
+                }
+                return;
             }
             if (m_dialog.active()) {
                 const auto result = m_dialog.handleEvent(event, m_layout.width, m_layout.height);
@@ -658,12 +764,14 @@ namespace {
         int m_tilesetColumnOverride = 0;
         MapDocument m_document;
         EditorDialog m_dialog;
+        Playtest m_playtest;
         EditorLayout m_layout{};
         EditorViewState m_view{};
         SDL_Point m_pointer{};
         SDL_Point m_lastPainted{-1, -1};
         Drag m_drag = Drag::None;
         Uint8 m_dragButton = 0;
+        Uint64 m_lastPlayTick = 0;
         bool m_spaceDown = false;
         bool m_running = true;
     };
