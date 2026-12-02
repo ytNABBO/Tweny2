@@ -31,14 +31,16 @@ Use `../MyGame/build/MyGame.exe` on Windows. The starter shows a rectangle that 
 
 ## Edit a tilemap
 
-Build the Tweny2 checkout, then start `Tweny2Editor` with a map path, tileset image, and square tile size in pixels. Use `--new` with the map width and height in tiles to start with an empty map. The first save creates the file and requires a destination filesystem with hard-link support.
+Build the Tweny2 checkout and launch `./build/Tweny2Editor`. Choose **New** or **Open**, then enter the map path, tileset image path, and square tile size in pixels. You can type or paste paths, or drop files into the focused path field. **New** also takes the map width and height in tiles. **Save As** writes a copy and makes it the active map. The editor asks before switching away from unsaved edits or replacing an existing file.
+
+You can also pass paths and settings at launch. Use `--new` with the map width and height in tiles to start with an empty map. Saving a new file requires a destination filesystem with hard-link support.
 
 ```sh
 ./build/Tweny2Editor map.csv assets/tileset.png 32 --new 40 24
 ./build/Tweny2Editor map.csv assets/tileset.png 32
 ```
 
-Use `./build/Tweny2Editor.exe` on Windows. Select a tile in the palette, then use **left drag** to paint and **right drag** to erase. **Middle drag** or **Space+left drag** pans. The **mouse wheel** zooms over the map and scrolls over the palette. Use **Ctrl+S** to save, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. **F** fits the map to the canvas and **G** toggles the grid.
+Use `./build/Tweny2Editor.exe` on Windows. Select a tile in the palette, then use **left drag** to paint and **right drag** to erase. **Middle drag** or **Space+left drag** pans. The **mouse wheel** zooms over the map and scrolls over the palette. Use **Ctrl+N** for New, **Ctrl+O** for Open, **Ctrl+S** to save, and **Ctrl+Shift+S** for Save As. **Ctrl+Z** undoes a stroke and **Ctrl+Y** redoes it. **F** fits the map to the canvas and **G** toggles the grid.
 
 Map files use the same CSV format as `Tilemap::load()`. Pass the same tile size and tileset column count when loading the map in your game. By default, the editor uses every full tile column in the image. Use `--tileset-columns COUNT` to use a narrower atlas layout. Tile ID 0 is empty and other IDs run left to right across the atlas, starting at 1.
 

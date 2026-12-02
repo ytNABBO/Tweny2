@@ -2,18 +2,34 @@
 
 #include <SDL2/SDL.h>
 #include <string>
+#include <string_view>
 
 namespace Tweny2 {
     class TilemapData;
 }
 
 namespace Tweny2Editor {
+    namespace Ui {
+        void fill(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color value);
+        void outline(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color value);
+        int textWidth(std::string_view text, int scale);
+        void drawText(SDL_Renderer* renderer, std::string_view text, int x, int y,
+                      int scale, SDL_Color value, int maxWidth);
+        void centerText(SDL_Renderer* renderer, std::string_view text, const SDL_Rect& rect,
+                        int scale, SDL_Color value);
+        void drawButton(SDL_Renderer* renderer, const SDL_Rect& rect, std::string_view text,
+                        bool enabled, bool active = false);
+    }
+
     struct EditorLayout {
         int width = 0;
         int height = 0;
         SDL_Rect canvas{};
         SDL_Rect palette{};
+        SDL_Rect newButton{};
+        SDL_Rect openButton{};
         SDL_Rect saveButton{};
+        SDL_Rect saveAsButton{};
         SDL_Rect undoButton{};
         SDL_Rect redoButton{};
         SDL_Rect fitButton{};
@@ -32,6 +48,7 @@ namespace Tweny2Editor {
         float panX = 0.0f;
         float panY = 0.0f;
         SDL_Point hoverTile{-1, -1};
+        bool hasDocument = false;
         bool grid = true;
         bool dirty = false;
         bool canUndo = false;

@@ -144,7 +144,9 @@ namespace Tweny2Editor {
         void color(SDL_Renderer* renderer, SDL_Color value) {
             SDL_SetRenderDrawColor(renderer, value.r, value.g, value.b, value.a);
         }
+    }
 
+    namespace Ui {
         void fill(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color value) {
             color(renderer, value);
             SDL_RenderFillRect(renderer, &rect);
@@ -199,11 +201,21 @@ namespace Tweny2Editor {
         }
 
         void drawButton(SDL_Renderer* renderer, const SDL_Rect& rect, std::string_view text,
-                        bool enabled, bool active = false) {
+                        bool enabled, bool active) {
+            active = enabled && active;
             fill(renderer, rect, active ? ACCENT_BACKGROUND : enabled ? CONTROL : PANEL);
             outline(renderer, rect, active ? ACCENT : BORDER);
             centerText(renderer, text, rect, 2, active ? ACCENT : enabled ? TEXT : DISABLED);
         }
+    }
+
+    namespace {
+        using Ui::centerText;
+        using Ui::drawButton;
+        using Ui::drawText;
+        using Ui::fill;
+        using Ui::outline;
+        using Ui::textWidth;
 
         void drawTile(SDL_Renderer* renderer, SDL_Texture* tileset, const EditorViewState& state,
                       int tile, const SDL_Rect& destination) {
@@ -307,6 +319,22 @@ namespace Tweny2Editor {
             outline(renderer, canvas, BORDER);
         }
 
+        void drawEmptyWorkspace(SDL_Renderer* renderer, const SDL_Rect& canvas) {
+            if (canvas.w <= 0 || canvas.h <= 0) {
+                return;
+            }
+            fill(renderer, canvas, WORKSPACE);
+            outline(renderer, canvas, BORDER);
+            if (canvas.h < 72) {
+                return;
+            }
+            const int middle = canvas.y + canvas.h / 2;
+            const SDL_Rect title{canvas.x + 12, middle - 35, canvas.w - 24, 28};
+            const SDL_Rect hint{canvas.x + 12, middle + 2, canvas.w - 24, 22};
+            centerText(renderer, "No map open", title, 3, TEXT);
+            centerText(renderer, "Choose New or Open.", hint, 2, MUTED);
+        }
+
         void drawPaletteTile(SDL_Renderer* renderer, SDL_Texture* tileset, const EditorViewState& state,
                              int tile, int x, int y) {
             const bool selected = tile == state.selectedTile;
@@ -334,8 +362,13 @@ namespace Tweny2Editor {
             fill(renderer, panel, PANEL);
             outline(renderer, panel, BORDER);
 
+            drawText(renderer, "TILES", layout.palette.x, panel.y + 14, 2,
+                     state.hasDocument ? TEXT : DISABLED, 62);
+            if (!state.hasDocument) {
+                return;
+            }
+
             const int tileCount = std::max(0, state.tileCount);
-            drawText(renderer, "TILES", layout.palette.x, panel.y + 14, 2, TEXT, 62);
             const std::string tileCountLabel = std::to_string(tileCount);
             const int tileCountWidth = textWidth(tileCountLabel, 2);
             drawText(renderer, tileCountLabel, layout.palette.x + layout.palette.w - tileCountWidth,
@@ -373,26 +406,37 @@ namespace Tweny2Editor {
             drawText(renderer, "TWENY2", MARGIN, 17, 2, ACCENT, 72);
             drawText(renderer, "TILEMAP EDITOR", 101, 17, 2, TEXT, 170);
 
-            const SDL_Rect indicator{layout.width - MARGIN - 114, 12, 114, 25};
-            fill(renderer, indicator, state.dirty ? CONTROL : ACCENT_BACKGROUND);
-            outline(renderer, indicator, state.dirty ? BORDER : ACCENT_BACKGROUND);
-            centerText(renderer, state.dirty ? "UNSAVED" : "SAVED", indicator, 2, state.dirty ? WARNING : ACCENT);
-            color(renderer, BORDER);
-            SDL_RenderDrawLine(renderer, 283, 13, 283, 34);
-            drawText(renderer, state.fileName, 299, 17, 2, MUTED, indicator.x - 315);
+            if (state.hasDocument) {
+                const SDL_Rect indicator{layout.width - MARGIN - 114, 12, 114, 25};
+                fill(renderer, indicator, state.dirty ? CONTROL : ACCENT_BACKGROUND);
+                outline(renderer, indicator, state.dirty ? BORDER : ACCENT_BACKGROUND);
+                centerText(renderer, state.dirty ? "UNSAVED" : "SAVED", indicator, 2, state.dirty ? WARNING : ACCENT);
+                color(renderer, BORDER);
+                SDL_RenderDrawLine(renderer, 283, 13, 283, 34);
+                drawText(renderer, state.fileName, 299, 17, 2, MUTED, indicator.x - 315);
+            }
 
-            drawButton(renderer, layout.saveButton, "SAVE", true, state.dirty);
-            drawButton(renderer, layout.undoButton, "UNDO", state.canUndo);
-            drawButton(renderer, layout.redoButton, "REDO", state.canRedo);
-            drawButton(renderer, layout.fitButton, "FIT", true);
-            drawButton(renderer, layout.gridButton, "GRID", true, state.grid);
+            drawButton(renderer, layout.newButton, "NEW", true, !state.hasDocument);
+            drawButton(renderer, layout.openButton, "OPEN", true);
+            drawButton(renderer, layout.saveButton, "SAVE", state.hasDocument, state.dirty);
+            drawButton(renderer, layout.saveAsButton, "SAVE AS", state.hasDocument);
+            drawButton(renderer, layout.undoButton, "UNDO", state.hasDocument && state.canUndo);
+            drawButton(renderer, layout.redoButton, "REDO", state.hasDocument && state.canRedo);
+            drawButton(renderer, layout.fitButton, "FIT", state.hasDocument);
+            drawButton(renderer, layout.gridButton, "GRID", state.hasDocument, state.grid);
+            if (!state.hasDocument) {
+                return;
+            }
 
             const auto zoomPercent = static_cast<int>(std::lround(state.zoom * 100.0));
-            const std::string dimensions = std::to_string(map.columns()) + " x " + std::to_string(map.rows()) +
-                                           "   " + std::to_string(zoomPercent) + "%";
-            const int width = textWidth(dimensions, 2);
-            const int x = std::max(layout.gridButton.x + layout.gridButton.w + 12, layout.width - MARGIN - width);
-            drawText(renderer, dimensions, x, TOOLBAR_Y + 9, 2, MUTED, layout.width - MARGIN - x);
+            const std::string dimensions = std::to_string(map.columns()) + "x" + std::to_string(map.rows()) +
+                                           "  " + std::to_string(zoomPercent) + "%";
+            const int start = layout.gridButton.x + layout.gridButton.w + 12;
+            const int right = layout.width - MARGIN;
+            const int scale = textWidth(dimensions, 2) <= right - start ? 2 : 1;
+            const int x = std::max(start, right - textWidth(dimensions, scale));
+            const int y = TOOLBAR_Y + (TOOLBAR_HEIGHT - 7 * scale) / 2;
+            drawText(renderer, dimensions, x, y, scale, MUTED, right - x);
         }
 
         void drawStatus(SDL_Renderer* renderer, const EditorLayout& layout, const EditorViewState& state) {
@@ -401,16 +445,21 @@ namespace Tweny2Editor {
             color(renderer, BORDER);
             SDL_RenderDrawLine(renderer, 0, footerY, layout.width, footerY);
 
-            const bool hasHover = state.hoverTile.x >= 0 && state.hoverTile.y >= 0;
+            const bool hasHover = state.hasDocument && state.hoverTile.x >= 0 && state.hoverTile.y >= 0;
             const std::string coordinates = hasHover ? "COL " + std::to_string(state.hoverTile.x) +
                                                       "   ROW " + std::to_string(state.hoverTile.y) : "";
             const int positionWidth = textWidth(coordinates, 2);
             const int positionX = layout.width - MARGIN - positionWidth;
             drawText(renderer, coordinates, positionX, footerY + 9, 2, ACCENT, positionWidth);
-            drawText(renderer, state.status.empty() ? "Ready" : state.status, MARGIN, footerY + 9, 2, TEXT,
-                     positionX - 2 * MARGIN);
-            drawText(renderer, "LMB paint   RMB erase   MMB pan   Wheel zoom   Ctrl+S save", MARGIN,
-                     footerY + 28, 2, MUTED, layout.width - 2 * MARGIN);
+            std::string_view status = state.status;
+            if (status.empty() && state.hasDocument) {
+                status = "Ready";
+            }
+            drawText(renderer, status, MARGIN, footerY + 9, 2, TEXT, positionX - 2 * MARGIN);
+            if (state.hasDocument) {
+                drawText(renderer, "LMB paint   RMB erase   MMB pan   Wheel zoom   Ctrl+S save", MARGIN,
+                         footerY + 28, 2, MUTED, layout.width - 2 * MARGIN);
+            }
         }
     }
 
@@ -425,16 +474,25 @@ namespace Tweny2Editor {
         layout.visiblePaletteRows = std::max(0, workspaceHeight - PALETTE_TOP - PALETTE_BOTTOM) / PALETTE_CELL_SIZE;
         layout.palette = {sidebarX + SIDEBAR_INSET, WORKSPACE_Y + PALETTE_TOP,
                           layout.paletteColumns * PALETTE_CELL_SIZE, layout.visiblePaletteRows * PALETTE_CELL_SIZE};
-        layout.saveButton = {MARGIN, TOOLBAR_Y, 76, TOOLBAR_HEIGHT};
-        layout.undoButton = {100, TOOLBAR_Y, 70, TOOLBAR_HEIGHT};
-        layout.redoButton = {178, TOOLBAR_Y, 70, TOOLBAR_HEIGHT};
-        layout.fitButton = {266, TOOLBAR_Y, 62, TOOLBAR_HEIGHT};
-        layout.gridButton = {336, TOOLBAR_Y, 70, TOOLBAR_HEIGHT};
+        int buttonX = MARGIN;
+        const auto toolbarButton = [&buttonX](int buttonWidth, int gap = 8) {
+            const SDL_Rect button{buttonX, TOOLBAR_Y, buttonWidth, TOOLBAR_HEIGHT};
+            buttonX += buttonWidth + gap;
+            return button;
+        };
+        layout.newButton = toolbarButton(58);
+        layout.openButton = toolbarButton(67);
+        layout.saveButton = toolbarButton(67);
+        layout.saveAsButton = toolbarButton(96, 16);
+        layout.undoButton = toolbarButton(66);
+        layout.redoButton = toolbarButton(66, 16);
+        layout.fitButton = toolbarButton(55);
+        layout.gridButton = toolbarButton(62);
         return layout;
     }
 
     int paletteTileAt(const EditorLayout& layout, const EditorViewState& state, SDL_Point position) {
-        if (!SDL_PointInRect(&position, &layout.palette)) {
+        if (!state.hasDocument || !SDL_PointInRect(&position, &layout.palette)) {
             return -1;
         }
         const int column = (position.x - layout.palette.x) / PALETTE_CELL_SIZE;
@@ -455,9 +513,12 @@ namespace Tweny2Editor {
         color(renderer, BACKGROUND);
         SDL_RenderClear(renderer);
         drawToolbar(renderer, map, layout, state);
-        drawMap(renderer, tileset, map, layout.canvas, state);
+        if (state.hasDocument) {
+            drawMap(renderer, tileset, map, layout.canvas, state);
+        } else {
+            drawEmptyWorkspace(renderer, layout.canvas);
+        }
         drawPalette(renderer, tileset, layout, state);
         drawStatus(renderer, layout, state);
-        SDL_RenderPresent(renderer);
     }
 }

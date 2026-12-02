@@ -18,6 +18,8 @@ namespace Tweny2Editor {
         bool create(const std::filesystem::path& path, int columns, int rows, std::string& error,
                     int maxTileId = std::numeric_limits<int>::max());
         bool save(std::string& error);
+        bool saveAs(const std::filesystem::path& path, std::string& error,
+                    Tweny2::TilemapSaveMode mode = Tweny2::TilemapSaveMode::CreateNew);
 
         const Tweny2::TilemapData& map() const { return m_map; }
         const std::filesystem::path& path() const { return m_path; }

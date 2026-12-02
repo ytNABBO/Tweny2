@@ -4,24 +4,44 @@
 
 namespace Tweny2Editor {
     namespace {
-        bool pathIsAvailable(const std::filesystem::path& path, std::string& error) {
+        std::filesystem::path saveDestination(const std::filesystem::path& path, Tweny2::TilemapSaveMode mode,
+                                              std::string& error) {
             if (path.filename().empty() || path.native().find(std::filesystem::path::value_type{})
                 != std::filesystem::path::string_type::npos) {
-                error = "A new map needs a filename without null bytes.";
-                return false;
+                error = "A map needs a filename without null bytes.";
+                return {};
             }
 
-            std::error_code statusError;
-            auto status = std::filesystem::symlink_status(path, statusError);
-            if (statusError && statusError != std::errc::no_such_file_or_directory) {
-                error = "Unable to check '" + path.u8string() + "': " + statusError.message();
-                return false;
+            std::error_code fileError;
+            const auto status = std::filesystem::symlink_status(path, fileError);
+            if (fileError && fileError != std::errc::no_such_file_or_directory) {
+                error = "Unable to check '" + path.u8string() + "': " + fileError.message();
+                return {};
             }
-            if (std::filesystem::exists(status)) {
+            if (!std::filesystem::exists(status)) {
+                return path;
+            }
+            if (mode == Tweny2::TilemapSaveMode::CreateNew) {
                 error = "A file already exists at '" + path.u8string() + "'.";
-                return false;
+                return {};
             }
-            return true;
+
+            // Resolve a symlink so replacing its target preserves the link itself.
+            auto target = std::filesystem::canonical(path, fileError);
+            if (fileError) {
+                error = "Unable to resolve '" + path.u8string() + "': " + fileError.message();
+                return {};
+            }
+            const bool regularFile = std::filesystem::is_regular_file(target, fileError);
+            if (fileError) {
+                error = "Unable to check '" + target.u8string() + "': " + fileError.message();
+                return {};
+            }
+            if (!regularFile) {
+                error = "The destination '" + path.u8string() + "' must be a regular file.";
+                return {};
+            }
+            return target;
         }
     }
 
@@ -51,7 +71,8 @@ namespace Tweny2Editor {
             error = "The maximum tile ID must be nonnegative.";
             return false;
         }
-        if (!pathIsAvailable(path, error)) {
+        auto target = saveDestination(path, Tweny2::TilemapSaveMode::CreateNew, error);
+        if (target.empty()) {
             return false;
         }
 
@@ -60,7 +81,7 @@ namespace Tweny2Editor {
             return false;
         }
 
-        m_path = path;
+        m_path = std::move(target);
         m_map = std::move(map);
         m_maxTileId = maxTileId;
         resetHistory(false);
@@ -79,6 +100,32 @@ namespace Tweny2Editor {
             return false;
         }
 
+        m_newFile = false;
+        m_savedPosition = m_position;
+        return true;
+    }
+
+    bool MapDocument::saveAs(const std::filesystem::path& path, std::string& error, Tweny2::TilemapSaveMode mode) {
+        if (m_path.empty()) {
+            error = "Open or create a map before saving.";
+            return false;
+        }
+
+        auto target = saveDestination(path, mode, error);
+        if (target.empty()) {
+            return false;
+        }
+
+        // Prepare the history slot while the current stroke can still be left intact on failure.
+        if (!m_stroke.empty()) {
+            m_history.reserve(m_position + 1);
+        }
+        if (!m_map.save(target, error, mode)) {
+            return false;
+        }
+
+        endStroke();
+        m_path = std::move(target);
         m_newFile = false;
         m_savedPosition = m_position;
         return true;

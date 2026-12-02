@@ -77,6 +77,7 @@ endif()
 if(TWENY2_BUILD_EDITOR)
     add_executable(Tweny2Editor
         tools/editor/main.cpp
+        tools/editor/EditorDialog.cpp
         tools/editor/EditorView.cpp
         tools/editor/MapDocument.cpp
     )

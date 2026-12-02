@@ -1,3 +1,4 @@
+#include "EditorDialog.h"
 #include "EditorView.h"
 #include "MapDocument.h"
 #include "graphics/Texture.h"
@@ -11,6 +12,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace {
     namespace fs = std::filesystem;
@@ -26,14 +29,17 @@ namespace {
     };
 
     bool positiveInt(std::string_view text, int& value) {
+        if (text.empty()) {
+            return false;
+        }
         const char* end = text.data() + text.size();
         const auto result = std::from_chars(text.data(), end, value);
         return result.ec == std::errc{} && result.ptr == end && value > 0;
     }
 
     void showUsage(std::ostream& out) {
-        out << "Usage: Tweny2Editor MAP TILESET TILE_SIZE [--new COLUMNS ROWS] [--tileset-columns COUNT]\n"
-            << "Open an existing CSV tilemap or use --new to create one at MAP.\n"
+        out << "Run Tweny2Editor without arguments to create or open a map in the editor.\n"
+            << "Usage: Tweny2Editor MAP TILESET TILE_SIZE [--new COLUMNS ROWS] [--tileset-columns COUNT]\n"
             << "TILE_SIZE is the edge length of a tile in pixels. Columns default to the full tileset width.\n";
     }
 
@@ -61,9 +67,24 @@ namespace {
         return !options.mapPath.empty() && !options.tilesetPath.empty();
     }
 
+    fs::path dialogPath(std::string_view text) {
+        // File managers may include enclosing quotes when copying paths.
+        if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
+            text = text.substr(1, text.size() - 2);
+        }
+        return fs::u8path(text);
+    }
+
+    struct ReleaseTexture {
+        void operator()(Tweny2::Texture* texture) const {
+            texture->destroy();
+            delete texture;
+        }
+    };
+
     class Editor {
     public:
-        ~Editor() { m_tileset.destroy(); }
+        ~Editor() { m_dialog.close(); }
 
         bool init(const Options& options) {
             m_window.reset(SDL_CreateWindow("Tweny2 Tilemap Editor", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
@@ -82,42 +103,16 @@ namespace {
                 return false;
             }
             SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-            if (!m_tileset.load(m_renderer.get(), options.tilesetPath.u8string())) {
-                return false;
+            updateLayout();
+            SDL_GetMouseState(&m_pointer.x, &m_pointer.y);
+            if (options.mapPath.empty()) {
+                return true;
             }
-
-            m_view.tileSize = options.tileSize;
-            const int maxColumns = m_tileset.getWidth() / options.tileSize;
-            const int rows = m_tileset.getHeight() / options.tileSize;
-            m_view.tilesetColumns = options.tilesetColumns == 0 ? maxColumns : options.tilesetColumns;
-            if (rows <= 0 || m_view.tilesetColumns <= 0 || m_view.tilesetColumns > maxColumns ||
-                m_view.tilesetColumns > (std::numeric_limits<int>::max() - 1) / rows) {
-                std::cerr << "The tile size and column count must fit the tileset image.\n";
-                return false;
-            }
-            m_view.tileCount = m_view.tilesetColumns * rows;
-            m_view.selectedTile = 1;
-
-            const int maxDimension = std::numeric_limits<int>::max() / options.tileSize;
             std::string error;
-            if (options.newColumns > maxDimension || options.newRows > maxDimension) {
-                std::cerr << "The map dimensions exceed the engine's pixel range.\n";
-                return false;
-            }
-            const bool loaded = options.newColumns != 0
-                ? m_document.create(options.mapPath, options.newColumns, options.newRows, error, m_view.tileCount)
-                : m_document.open(options.mapPath, m_view.tileCount, maxDimension, error);
-            if (!loaded) {
+            if (!loadDocument(options, error)) {
                 std::cerr << error << '\n';
                 return false;
             }
-
-            m_view.fileName = m_document.path().filename().u8string();
-            m_view.status = options.newColumns != 0 ? "New map. Save to write the CSV." : "Map opened.";
-            m_view.grid = true;
-            updateLayout();
-            fitMap();
-            SDL_GetMouseState(&m_pointer.x, &m_pointer.y);
             return true;
         }
 
@@ -127,7 +122,10 @@ namespace {
                 m_view.dirty = m_document.dirty();
                 m_view.canUndo = m_document.canUndo();
                 m_view.canRedo = m_document.canRedo();
-                drawEditor(m_renderer.get(), m_tileset.getSDLTexture(), m_document.map(), m_layout, m_view);
+                auto* texture = m_tileset ? m_tileset->getSDLTexture() : nullptr;
+                drawEditor(m_renderer.get(), texture, m_document.map(), m_layout, m_view);
+                m_dialog.draw(m_renderer.get(), m_layout.width, m_layout.height);
+                SDL_RenderPresent(m_renderer.get());
 
                 SDL_Event event;
                 if (SDL_WaitEvent(&event) == 0) {
@@ -136,6 +134,9 @@ namespace {
                 }
                 do {
                     handleEvent(event);
+                    if (event.type == SDL_DROPFILE || event.type == SDL_DROPTEXT) {
+                        SDL_free(event.drop.file);
+                    }
                 } while (m_running && SDL_PollEvent(&event));
             }
             return true;
@@ -143,6 +144,59 @@ namespace {
 
     private:
         enum class Drag { None, Paint, Erase, Pan };
+
+        bool loadDocument(const Options& options, std::string& error) {
+            std::error_code pathError;
+            auto tilesetPath = fs::absolute(options.tilesetPath, pathError);
+            if (pathError) {
+                error = "Unable to resolve the tileset path. " + pathError.message();
+                return false;
+            }
+            std::unique_ptr<Tweny2::Texture, ReleaseTexture> tileset(new Tweny2::Texture);
+            if (!tileset->load(m_renderer.get(), tilesetPath.u8string())) {
+                error = "Unable to load the tileset. " + std::string(SDL_GetError());
+                return false;
+            }
+
+            const int maxColumns = tileset->getWidth() / options.tileSize;
+            const int rows = tileset->getHeight() / options.tileSize;
+            const int columns = options.tilesetColumns == 0 ? maxColumns : options.tilesetColumns;
+            if (rows <= 0 || columns <= 0 || columns > maxColumns || columns > (std::numeric_limits<int>::max() - 1) / rows) {
+                error = "The tile size and column count must fit the tileset image.";
+                return false;
+            }
+
+            const int maxDimension = std::numeric_limits<int>::max() / options.tileSize;
+            if (options.newColumns > maxDimension || options.newRows > maxDimension) {
+                error = "The map dimensions exceed the engine's pixel range.";
+                return false;
+            }
+            const int tileCount = columns * rows;
+            MapDocument document;
+            const bool creating = options.newColumns != 0;
+            const bool loaded = creating
+                ? document.create(options.mapPath, options.newColumns, options.newRows, error, tileCount)
+                : document.open(options.mapPath, tileCount, maxDimension, error);
+            if (!loaded) {
+                return false;
+            }
+
+            auto fileName = document.path().filename().u8string();
+            m_document = std::move(document);
+            m_tileset = std::move(tileset);
+            m_tilesetPath = std::move(tilesetPath);
+            m_tilesetColumnOverride = options.tilesetColumns;
+            m_view.hasDocument = true;
+            m_view.tileSize = options.tileSize;
+            m_view.tilesetColumns = columns;
+            m_view.tileCount = tileCount;
+            m_view.selectedTile = 1;
+            m_view.paletteRow = 0;
+            m_view.fileName = std::move(fileName);
+            m_view.status = creating ? "New map. Save to write the CSV." : "Map opened.";
+            fitMap();
+            return true;
+        }
 
         float cellSize() const { return m_view.tileSize * m_view.zoom; }
 
@@ -167,7 +221,9 @@ namespace {
             }
             m_layout = next;
             scrollPalette(0);
-            clampPan();
+            if (m_view.hasDocument) {
+                clampPan();
+            }
         }
 
         void fitMap() {
@@ -181,7 +237,7 @@ namespace {
         }
 
         SDL_Point tileAt(SDL_Point point) const {
-            if (!SDL_PointInRect(&point, &m_layout.canvas)) {
+            if (!m_view.hasDocument || !SDL_PointInRect(&point, &m_layout.canvas)) {
                 return {-1, -1};
             }
             const double column = (static_cast<double>(point.x - m_layout.canvas.x) - m_view.panX) / cellSize();
@@ -229,6 +285,9 @@ namespace {
 
         bool save() {
             stopDrag();
+            if (!m_view.hasDocument) {
+                return false;
+            }
             std::string error;
             if (!m_document.save(error)) {
                 m_view.status = "Save failed. " + error;
@@ -253,31 +312,170 @@ namespace {
             }
         }
 
-        void requestClose() {
+        bool confirmLeave(const char* message, const char* saveLabel) {
             stopDrag();
-            if (!m_document.dirty()) {
-                m_running = false;
-                return;
+            if (!m_view.hasDocument || !m_document.dirty()) {
+                return true;
             }
 
             const SDL_MessageBoxButtonData buttons[] = {
-                {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Save and close"},
+                {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, saveLabel},
                 {0, 2, "Discard changes"},
                 {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
             };
             const SDL_MessageBoxData dialog = {SDL_MESSAGEBOX_WARNING, m_window.get(), "Unsaved tilemap",
-                "Save the current map before closing the editor?", 3, buttons, nullptr};
+                message, 3, buttons, nullptr};
             int response = 0;
             if (SDL_ShowMessageBox(&dialog, &response) != 0) {
-                m_view.status = "Save the map before closing.";
-            } else if (response == 2 || (response == 1 && save())) {
+                m_view.status = "Save the current map before continuing.";
+                if (m_dialog.active()) {
+                    m_dialog.setError(m_view.status);
+                }
+                return false;
+            }
+            if (response == 1) {
+                const bool saved = save();
+                if (!saved && m_dialog.active()) {
+                    m_dialog.setError(m_view.status);
+                }
+                return saved;
+            }
+            return response == 2;
+        }
+
+        void requestClose() {
+            if (confirmLeave("Save the current map before closing the editor?", "Save and close")) {
                 m_running = false;
+            }
+        }
+
+        void startDialog(FileDialogMode mode) {
+            if (mode == FileDialogMode::SaveAs && !m_view.hasDocument) {
+                return;
+            }
+            stopDrag();
+            m_spaceDown = false;
+            FileDialogFields fields;
+            if (m_view.hasDocument) {
+                fields.tilesetPath = m_tilesetPath.u8string();
+                fields.tileSize = std::to_string(m_view.tileSize);
+                if (m_tilesetColumnOverride > 0) {
+                    fields.tilesetColumns = std::to_string(m_tilesetColumnOverride);
+                }
+                if (mode == FileDialogMode::SaveAs) {
+                    const auto& original = m_document.path();
+                    auto copy = original.stem();
+                    copy += "-copy";
+                    copy += original.extension();
+                    fields.mapPath = (original.parent_path() / copy).u8string();
+                }
+            }
+            m_dialog.open(mode, fields);
+        }
+
+        bool confirmOverwrite(const fs::path& path) {
+            const SDL_MessageBoxButtonData buttons[] = {
+                {0, 1, "Replace file"},
+                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Cancel"},
+            };
+            const std::string message = "Replace the existing file?\n" + path.u8string();
+            const SDL_MessageBoxData dialog = {SDL_MESSAGEBOX_WARNING, m_window.get(), "Replace tilemap",
+                message.c_str(), 2, buttons, nullptr};
+            int response = 0;
+            if (SDL_ShowMessageBox(&dialog, &response) != 0) {
+                m_dialog.setError("Unable to confirm replacing the existing file. Choose a new path.");
+                return false;
+            }
+            return response == 1;
+        }
+
+        void saveAs(const fs::path& path) {
+            std::error_code fileError;
+            const auto destination = fs::symlink_status(path, fileError);
+            if (fileError && fileError != std::errc::no_such_file_or_directory) {
+                m_dialog.setError("Unable to check the destination. " + fileError.message());
+                return;
+            }
+            auto mode = Tweny2::TilemapSaveMode::CreateNew;
+            if (fs::exists(destination)) {
+                if (!confirmOverwrite(path)) {
+                    return;
+                }
+                mode = Tweny2::TilemapSaveMode::Replace;
+            }
+            std::string error;
+            if (!m_document.saveAs(path, error, mode)) {
+                m_dialog.setError(error);
+                return;
+            }
+            m_view.fileName = m_document.path().filename().u8string();
+            m_view.status = "Map saved.";
+            m_dialog.close();
+        }
+
+        void submitDialog() {
+            const auto& fields = m_dialog.fields();
+            try {
+                auto mapPath = dialogPath(fields.mapPath);
+                if (mapPath.empty()) {
+                    m_dialog.setError("Enter a path for the map file.");
+                    return;
+                }
+                if (m_dialog.mode() == FileDialogMode::SaveAs) {
+                    saveAs(mapPath);
+                    return;
+                }
+
+                Options options;
+                options.mapPath = std::move(mapPath);
+                options.tilesetPath = dialogPath(fields.tilesetPath);
+                if (options.tilesetPath.empty() || !positiveInt(fields.tileSize, options.tileSize)) {
+                    m_dialog.setError("Enter a tileset image path and a positive tile size.");
+                    return;
+                }
+                if (!fields.tilesetColumns.empty() && !positiveInt(fields.tilesetColumns, options.tilesetColumns)) {
+                    m_dialog.setError("Enter a positive atlas column count or leave it empty for automatic.");
+                    return;
+                }
+                if (m_dialog.mode() == FileDialogMode::New &&
+                    (!positiveInt(fields.mapWidth, options.newColumns) || !positiveInt(fields.mapHeight, options.newRows))) {
+                    m_dialog.setError("Enter a positive width and height in tiles.");
+                    return;
+                }
+                if (!confirmLeave("Save the current map before switching maps?", "Save and switch")) {
+                    return;
+                }
+                std::string error;
+                if (!loadDocument(options, error)) {
+                    m_dialog.setError(error);
+                    return;
+                }
+                m_dialog.close();
+            } catch (const fs::filesystem_error& error) {
+                m_dialog.setError("Unable to use the selected path. " + std::string(error.what()));
             }
         }
 
         void buttonDown(const SDL_MouseButtonEvent& button) {
             m_pointer = {button.x, button.y};
             if (m_drag != Drag::None) {
+                return;
+            }
+            if (button.button == SDL_BUTTON_LEFT) {
+                if (SDL_PointInRect(&m_pointer, &m_layout.newButton)) {
+                    startDialog(FileDialogMode::New);
+                    return;
+                }
+                if (SDL_PointInRect(&m_pointer, &m_layout.openButton)) {
+                    startDialog(FileDialogMode::Open);
+                    return;
+                }
+                if (SDL_PointInRect(&m_pointer, &m_layout.saveAsButton)) {
+                    startDialog(FileDialogMode::SaveAs);
+                    return;
+                }
+            }
+            if (!m_view.hasDocument) {
                 return;
             }
             if (button.button == SDL_BUTTON_LEFT) {
@@ -344,7 +542,7 @@ namespace {
         }
 
         void scroll(const SDL_MouseWheelEvent& wheel) {
-            if (m_drag != Drag::None) {
+            if (!m_view.hasDocument || m_drag != Drag::None) {
                 return;
             }
             const int steps = std::clamp(wheel.y, -16, 16) * (wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
@@ -367,10 +565,32 @@ namespace {
                 return;
             }
             const bool shortcut = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
+            if (shortcut && key.keysym.sym == SDLK_n) {
+                startDialog(FileDialogMode::New);
+                return;
+            }
+            if (shortcut && key.keysym.sym == SDLK_o) {
+                startDialog(FileDialogMode::Open);
+                return;
+            }
+            if (key.keysym.sym == SDLK_ESCAPE) {
+                requestClose();
+                return;
+            }
+            if (!m_view.hasDocument) {
+                return;
+            }
             switch (key.keysym.sym) {
                 case SDLK_SPACE: m_spaceDown = true; break;
-                case SDLK_ESCAPE: requestClose(); break;
-                case SDLK_s: if (shortcut) { save(); } break;
+                case SDLK_s:
+                    if (shortcut) {
+                        if ((key.keysym.mod & KMOD_SHIFT) != 0) {
+                            startDialog(FileDialogMode::SaveAs);
+                        } else {
+                            save();
+                        }
+                    }
+                    break;
                 case SDLK_z:
                     if (shortcut) {
                         if ((key.keysym.mod & KMOD_SHIFT) != 0) {
@@ -387,8 +607,29 @@ namespace {
         }
 
         void handleEvent(const SDL_Event& event) {
+            if (event.type == SDL_QUIT) {
+                requestClose();
+                return;
+            }
+            if (event.type == SDL_WINDOWEVENT) {
+                if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                    stopDrag();
+                    updateLayout();
+                } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                    stopDrag();
+                    m_spaceDown = false;
+                }
+            }
+            if (m_dialog.active()) {
+                const auto result = m_dialog.handleEvent(event, m_layout.width, m_layout.height);
+                if (result == EditorDialog::Result::Submit) {
+                    submitDialog();
+                } else if (result == EditorDialog::Result::Cancel) {
+                    m_dialog.close();
+                }
+                return;
+            }
             switch (event.type) {
-                case SDL_QUIT: requestClose(); break;
                 case SDL_MOUSEBUTTONDOWN: buttonDown(event.button); break;
                 case SDL_MOUSEBUTTONUP:
                     m_pointer = {event.button.x, event.button.y};
@@ -407,22 +648,16 @@ namespace {
                         m_spaceDown = false;
                     }
                     break;
-                case SDL_WINDOWEVENT:
-                    if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-                        stopDrag();
-                        updateLayout();
-                    } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                        stopDrag();
-                        m_spaceDown = false;
-                    }
-                    break;
             }
         }
 
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> m_window{nullptr, SDL_DestroyWindow};
         std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> m_renderer{nullptr, SDL_DestroyRenderer};
-        Tweny2::Texture m_tileset;
+        std::unique_ptr<Tweny2::Texture, ReleaseTexture> m_tileset;
+        fs::path m_tilesetPath;
+        int m_tilesetColumnOverride = 0;
         MapDocument m_document;
+        EditorDialog m_dialog;
         EditorLayout m_layout{};
         EditorViewState m_view{};
         SDL_Point m_pointer{};
@@ -442,7 +677,7 @@ int main(int argc, char** argv) {
 
     Options options;
     try {
-        if (!parseOptions(argc, argv, options)) {
+        if (argc > 1 && !parseOptions(argc, argv, options)) {
             showUsage(std::cerr);
             return 1;
         }
