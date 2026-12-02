@@ -1,40 +1,10 @@
 #include "Tilemap.h"
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <limits>
-#include <string_view>
 #include <utility>
-
-namespace {
-    std::string_view trim(std::string_view text) {
-        constexpr std::string_view whitespace = " \t\r\n\f\v";
-        const auto first = text.find_first_not_of(whitespace);
-        if (first == std::string_view::npos) {
-            return {};
-        }
-
-        const auto last = text.find_last_not_of(whitespace);
-        return text.substr(first, last - first + 1);
-    }
-
-    bool parseTileID(std::string_view token, int& tileID) {
-        token = trim(token);
-        if (token.empty()) {
-            return false;
-        }
-        if (token.size() > 1 && token.front() == '+' && token[1] != '-') {
-            token.remove_prefix(1);
-        }
-
-        const char* end = token.data() + token.size();
-        const auto parsed = std::from_chars(token.data(), end, tileID);
-        return parsed.ec == std::errc{} && parsed.ptr == end && tileID >= 0;
-    }
-}
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
@@ -48,105 +18,51 @@ namespace Tweny2 {
             return false;
         }
 
-        int tilesetRows = 0;
+        int maxTileId = std::numeric_limits<int>::max();
         if (tileset) {
             if (!tileset->isValid()) {
                 std::cerr << "Tilemap::load error: the supplied tileset texture has not been loaded\n";
                 return false;
             }
-            tilesetRows = tileset->getHeight() / tileSize;
+            const int tilesetRows = tileset->getHeight() / tileSize;
             if (tilesetRows == 0 || tilesetCols > tileset->getWidth() / tileSize) {
                 std::cerr << "Tilemap::load error: the tile size and column count do not fit the tileset texture\n";
                 return false;
             }
+            if (tilesetRows <= maxTileId / tilesetCols) {
+                maxTileId = tilesetRows * tilesetCols;
+            }
         }
 
-        std::ifstream file;
         try {
-            file.open(std::filesystem::u8path(mapPath));
+            std::string error;
+            const int maxDimension = std::numeric_limits<int>::max() / tileSize;
+            if (!m_map.load(std::filesystem::u8path(mapPath), maxTileId, maxDimension, error)) {
+                std::cerr << "Tilemap::load error: " << error << '\n';
+                return false;
+            }
         } catch (const std::filesystem::filesystem_error& error) {
             std::cerr << "Tilemap::load error: invalid map path '" << mapPath << "': " << error.what() << '\n';
             return false;
         }
-        if (!file.is_open()) {
-            std::cerr << "Tilemap::load error: cannot open '" << mapPath << "'\n";
-            return false;
-        }
 
-        const auto maxTilesPerAxis = static_cast<std::size_t>(std::numeric_limits<int>::max() / tileSize);
-        std::vector<std::vector<int>> map;
-        std::size_t lineNumber = 0;
-        std::string line;
-        while (std::getline(file, line)) {
-            ++lineNumber;
-            std::string_view cells = trim(line);
-            if (cells.empty()) {
-                continue;
-            }
-
-            std::vector<int> row;
-            for (;;) {
-                const auto comma = cells.find(',');
-                int tileID = 0;
-                if (!parseTileID(cells.substr(0, comma), tileID)) {
-                    std::cerr << "Tilemap::load error in '" << mapPath << "', line " << lineNumber
-                              << ", column " << row.size() + 1 << ": expected a non-negative integer tile ID in range\n";
-                    return false;
-                }
-                if (tileset && tileID > 0 && (tileID - 1) / tilesetCols >= tilesetRows) {
-                    std::cerr << "Tilemap::load error in '" << mapPath << "', line " << lineNumber
-                              << ", column " << row.size() + 1 << ": tile ID " << tileID
-                              << " is outside the tileset\n";
-                    return false;
-                }
-                row.push_back(tileID);
-                if (comma == std::string_view::npos) {
-                    break;
-                }
-                cells.remove_prefix(comma + 1);
-            }
-
-            if (!map.empty() && row.size() != map.front().size()) {
-                std::cerr << "Tilemap::load error in '" << mapPath << "', line " << lineNumber
-                          << ": expected " << map.front().size() << " columns, got " << row.size() << '\n';
-                return false;
-            }
-            if (row.size() > maxTilesPerAxis || map.size() >= maxTilesPerAxis) {
-                std::cerr << "Tilemap::load error: map dimensions are too large in '" << mapPath << "'\n";
-                return false;
-            }
-            map.push_back(std::move(row));
-        }
-
-        if (file.bad() || !file.eof()) {
-            std::cerr << "Tilemap::load error: could not read '" << mapPath << "'\n";
-            return false;
-        }
-        if (map.empty()) {
-            std::cerr << "Tilemap::load error: no tile rows found in '" << mapPath << "'\n";
-            return false;
-        }
-
-        m_rows = static_cast<int>(map.size());
-        m_cols = static_cast<int>(map.front().size());
-        m_map = std::move(map);
         m_tileset = tileset;
         m_tileSize = tileSize;
         m_tilesetCols = tilesetCols;
-        std::cout << "Tilemap loaded: " << m_cols << "x" << m_rows << " tiles\n";
+        std::cout << "Tilemap loaded: " << m_map.columns() << "x" << m_map.rows() << " tiles\n";
 
         return true;
     }
 
     void Tilemap::draw(SDL_Renderer* renderer, float offsetX, float offsetY) {
         SDL_Texture* texture = m_tileset ? m_tileset->getSDLTexture() : nullptr;
-        if (!renderer || !texture || m_map.empty()) {
+        if (!renderer || !texture) {
             return;
         }
 
-        for (int row = 0; row < m_rows; row++) {
-            for (int col = 0; col < m_cols; col++) {
-                int tileID = m_map[row][col];
+        for (int row = 0; row < m_map.rows(); row++) {
+            for (int col = 0; col < m_map.columns(); col++) {
+                int tileID = m_map.tileAt(col, row);
                 
                 // Skip empty tiles
                 if (tileID == 0) {
@@ -187,7 +103,7 @@ namespace Tweny2 {
     }
 
     bool Tilemap::collides(float x, float y, float w, float h) const {
-        if (m_map.empty() || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
+        if (m_map.rows() == 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
             return false;
         }
 
@@ -207,7 +123,7 @@ namespace Tweny2 {
 
         for (int row = firstRow; row < endRow; row++) {
             for (int col = firstCol; col < endCol; col++) {
-                if (isSolid(m_map[row][col])) {
+                if (isSolid(m_map.tileAt(col, row))) {
                     return true; // Found a solid tile
                 }
             }

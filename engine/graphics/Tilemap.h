@@ -4,6 +4,7 @@
 #include <vector>
 #include <string>
 #include "Texture.h"
+#include "TilemapData.h"
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
@@ -26,17 +27,15 @@ namespace Tweny2 {
             
             bool collides(float x, float y, float w, float h) const; // Returns true if the rectangle overlaps a solid tile
             
-            int getWidthPixels()  const { return m_cols * m_tileSize; } // Returns map width in px
+            int getWidthPixels()  const { return m_map.columns() * m_tileSize; } // Returns map width in px
             
-            int getHeightPixels() const { return m_rows * m_tileSize; } // Returns map height in px
+            int getHeightPixels() const { return m_map.rows() * m_tileSize; } // Returns map height in px
 
         private:
-            std::vector<std::vector<int>> m_map; // 2D matrix of tile IDs
+            TilemapData m_map;
             Texture* m_tileset = nullptr; // Tileset — texture pointer (does not own it)
             int m_tileSize = 32; // Size of each tile in pixels
             int m_tilesetCols = 1; // Number of columns in the tileset
-            int m_rows = 0; // Number of map rows
-            int m_cols = 0; // Number of map columns
 
             std::vector<int> m_solidTiles{2};
     };

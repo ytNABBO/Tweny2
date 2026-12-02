@@ -29,6 +29,19 @@ cmake --build ../MyGame/build
 
 Use `../MyGame/build/MyGame.exe` on Windows. The starter shows a rectangle that moves with **WASD**. Edit `../MyGame/main.cpp` to add your own scene behavior, controls, and drawing. The generated `CMakeLists.txt` links the game to `Tweny2::App`. If you move the engine checkout, reconfigure the game with `-DTWENY2_ROOT=/path/to/Tweny2`.
 
+## Edit a tilemap
+
+Build the Tweny2 checkout, then start `Tweny2Editor` with a map path, tileset image, and square tile size in pixels. Use `--new` with the map width and height in tiles to start with an empty map. The first save creates the file and requires a destination filesystem with hard-link support.
+
+```sh
+./build/Tweny2Editor map.csv assets/tileset.png 32 --new 40 24
+./build/Tweny2Editor map.csv assets/tileset.png 32
+```
+
+Use `./build/Tweny2Editor.exe` on Windows. Select a tile in the palette, then use **left drag** to paint and **right drag** to erase. **Middle drag** or **Space+left drag** pans. The **mouse wheel** zooms over the map and scrolls over the palette. Use **Ctrl+S** to save, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. **F** fits the map to the canvas and **G** toggles the grid.
+
+Map files use the same CSV format as `Tilemap::load()`. Pass the same tile size and tileset column count when loading the map in your game. By default, the editor uses every full tile column in the image. Use `--tileset-columns COUNT` to use a narrower atlas layout. Tile ID 0 is empty and other IDs run left to right across the atlas, starting at 1.
+
 ## Build the engine and run the sample
 
 ```sh
@@ -40,4 +53,4 @@ cmake --build build
 
 Use `./build/Tweny2.exe` on Windows. In the sample, use **WASD** to move, walk through the east doorway to see the camera scroll, and press **Escape** to exit. CTest checks map loading, collision, and engine startup. The headless startup check skips when SDL cannot create an accelerated offscreen renderer.
 
-Existing CMake projects can add Tweny2 with `add_subdirectory()` and link `Tweny2::App` for game executables or `Tweny2::Engine` for libraries. To build the engine on its own, configure the Tweny2 checkout with `-DTWENY2_BUILD_DEMO=OFF -DBUILD_TESTING=OFF`.
+Existing CMake projects can add Tweny2 with `add_subdirectory()` and link `Tweny2::App` for game executables or `Tweny2::Engine` for libraries. To build the engine on its own, configure the Tweny2 checkout with `-DTWENY2_BUILD_DEMO=OFF -DTWENY2_BUILD_EDITOR=OFF -DBUILD_TESTING=OFF`.

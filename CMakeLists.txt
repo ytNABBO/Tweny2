@@ -18,6 +18,7 @@ add_library(Tweny2Engine STATIC
     engine/graphics/Texture.cpp
     engine/graphics/Animation.cpp
     engine/graphics/Tilemap.cpp
+    engine/graphics/TilemapData.cpp
     engine/graphics/Camera.cpp
     engine/input/Input.cpp
     engine/physics/Collision.cpp
@@ -48,6 +49,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(tweny2_top_level ON)
 endif()
 option(TWENY2_BUILD_DEMO "Build the Tweny2 example game" ${tweny2_top_level})
+option(TWENY2_BUILD_EDITOR "Build the Tweny2 tilemap editor" ${tweny2_top_level})
 
 if(TWENY2_BUILD_DEMO)
     add_executable(Tweny2 game/main.cpp)
@@ -70,6 +72,15 @@ if(TWENY2_BUILD_DEMO)
         "$<TARGET_FILE_DIR:Tweny2>/assets"
         VERBATIM
     )
+endif()
+
+if(TWENY2_BUILD_EDITOR)
+    add_executable(Tweny2Editor
+        tools/editor/main.cpp
+        tools/editor/EditorView.cpp
+        tools/editor/MapDocument.cpp
+    )
+    target_link_libraries(Tweny2Editor PRIVATE Tweny2::App)
 endif()
 
 if(tweny2_top_level)

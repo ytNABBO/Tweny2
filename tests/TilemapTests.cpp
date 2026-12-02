@@ -1,8 +1,10 @@
 #define SDL_MAIN_HANDLED
 #include "graphics/Tilemap.h"
+#include "graphics/TilemapData.h"
 #include "physics/Collision.h"
 
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -74,6 +76,29 @@ namespace {
         map.setSolidTiles({});
         require(!map.collides(0.0f, 0.0f, 32.0f, 16.0f), "An empty solid list must disable tile collisions");
     }
+
+    void testEditedMapRoundTrip() {
+        const char* output = "edited-roundtrip.csv";
+        Tweny2::TilemapData data;
+        std::string error;
+        require(data.create(2, 1, error), "Expected a new tilemap grid");
+        require(data.setTile(1, 0, 2), "Expected to paint a tile on the grid");
+        require(data.save(output, error), "Expected a CSV export");
+#ifndef _WIN32
+        const auto privatePermissions = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+        std::filesystem::permissions(output, privatePermissions);
+        require(data.save(output, error), "Expected to save an edited private map");
+        require(std::filesystem::status(output).permissions() == privatePermissions,
+                "Replacing a map must preserve its existing permissions");
+#endif
+        require(data.setTile(1, 0, 0), "Expected to erase the tile on the grid");
+        require(!data.save(output, error, Tweny2::TilemapSaveMode::CreateNew), "Expected a new-map save to preserve the existing file");
+
+        Tweny2::Tilemap map;
+        require(map.load(output, nullptr, 32, 2), "Expected the runtime to load an editor export");
+        require(map.getWidthPixels() == 64 && map.getHeightPixels() == 32, "Expected the editor dimensions in the runtime");
+        require(map.collides(32.0f, 0.0f, 1.0f, 1.0f), "Expected the exported solid tile in the runtime map");
+    }
 }
 
 int main() {
@@ -85,6 +110,7 @@ int main() {
         testWallSliding(map);
         testInvalidReloads(map);
         testSolidTileIDs(map);
+        testEditedMapRoundTrip();
     } catch (const std::exception& error) {
         std::cerr << "Tilemap test failed. " << error.what() << '\n';
         return 1;
