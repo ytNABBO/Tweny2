@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <iosfwd>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Tweny2 {
@@ -26,6 +28,13 @@ namespace Tweny2 {
             bool setTile(int column, int row, int tileId);
 
         private:
+            friend struct TilemapAsset;
+
+            bool readCsv(std::istream& stream, const std::filesystem::path& sourcePath,
+                         int maxTileId, int maxDimension, std::string& error, std::size_t precedingLines = 0);
+            bool saveCsv(const std::filesystem::path& path, std::string& error,
+                         TilemapSaveMode mode, std::string_view header) const;
+
             bool contains(int column, int row) const;
             std::size_t index(int column, int row) const;
 

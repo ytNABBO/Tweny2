@@ -43,6 +43,14 @@ namespace {
         return !text.empty() && text.find(std::filesystem::path::value_type{}) == text.npos;
     }
 
+    bool validateCsvLimits(int maxTileId, int maxDimension, std::string& error) {
+        if (maxTileId < 0 || maxDimension <= 0) {
+            error = "expected a non-negative tile ID limit and a positive dimension limit";
+            return false;
+        }
+        return true;
+    }
+
     std::string csvLocation(const std::filesystem::path& path, std::size_t lineNumber) {
         return "in '" + path.u8string() + "', line " + std::to_string(lineNumber);
     }
@@ -87,8 +95,7 @@ namespace Tweny2 {
             error = "expected a non-empty map path without null bytes";
             return false;
         }
-        if (maxTileId < 0 || maxDimension <= 0) {
-            error = "expected a non-negative tile ID limit and a positive dimension limit";
+        if (!validateCsvLimits(maxTileId, maxDimension, error)) {
             return false;
         }
 
@@ -97,13 +104,21 @@ namespace Tweny2 {
             error = "cannot open '" + path.u8string() + "'";
             return false;
         }
+        return readCsv(file, path, maxTileId, maxDimension, error);
+    }
+
+    bool TilemapData::readCsv(std::istream& stream, const std::filesystem::path& sourcePath,
+                              int maxTileId, int maxDimension, std::string& error, std::size_t precedingLines) {
+        if (!validateCsvLimits(maxTileId, maxDimension, error)) {
+            return false;
+        }
 
         std::vector<int> tiles;
         int columns = 0;
         int rows = 0;
-        std::size_t lineNumber = 0;
+        std::size_t lineNumber = precedingLines;
         std::string line;
-        while (std::getline(file, line)) {
+        while (std::getline(stream, line)) {
             ++lineNumber;
             std::string_view cells = trim(line);
             if (cells.empty()) {
@@ -113,19 +128,19 @@ namespace Tweny2 {
             int count = 0;
             for (;;) {
                 if (count == maxDimension || rows == maxDimension || tiles.size() == tiles.max_size()) {
-                    error = "map dimensions are too large in '" + path.u8string() + "'";
+                    error = "map dimensions are too large in '" + sourcePath.u8string() + "'";
                     return false;
                 }
 
                 const auto comma = cells.find(',');
                 int tileId = 0;
                 if (!parseTileId(cells.substr(0, comma), tileId)) {
-                    error = csvLocation(path, lineNumber) + ", column " + std::to_string(count + 1)
+                    error = csvLocation(sourcePath, lineNumber) + ", column " + std::to_string(count + 1)
                         + ": expected a non-negative integer tile ID in range";
                     return false;
                 }
                 if (tileId > maxTileId) {
-                    error = csvLocation(path, lineNumber) + ", column " + std::to_string(count + 1)
+                    error = csvLocation(sourcePath, lineNumber) + ", column " + std::to_string(count + 1)
                         + ": tile ID " + std::to_string(tileId) + " is outside the tileset";
                     return false;
                 }
@@ -141,19 +156,19 @@ namespace Tweny2 {
             if (rows == 0) {
                 columns = count;
             } else if (count != columns) {
-                error = csvLocation(path, lineNumber) + ": expected " + std::to_string(columns)
+                error = csvLocation(sourcePath, lineNumber) + ": expected " + std::to_string(columns)
                     + " columns, got " + std::to_string(count);
                 return false;
             }
             ++rows;
         }
 
-        if (file.bad() || !file.eof()) {
-            error = "could not read '" + path.u8string() + "'";
+        if (stream.bad() || !stream.eof()) {
+            error = "could not read '" + sourcePath.u8string() + "'";
             return false;
         }
         if (rows == 0) {
-            error = "no tile rows found in '" + path.u8string() + "'";
+            error = "no tile rows found in '" + sourcePath.u8string() + "'";
             return false;
         }
 
@@ -188,6 +203,11 @@ namespace Tweny2 {
     }
 
     bool TilemapData::save(const std::filesystem::path& path, std::string& error, TilemapSaveMode mode) const {
+        return saveCsv(path, error, mode, {});
+    }
+
+    bool TilemapData::saveCsv(const std::filesystem::path& path, std::string& error,
+                              TilemapSaveMode mode, std::string_view header) const {
         if (m_tiles.empty()) {
             error = "no map to save";
             return false;
@@ -215,7 +235,9 @@ namespace Tweny2 {
             }
         }
 #endif
-        const bool wroteCsv = !fileError && writeCsv(file, *this);
+        const bool wroteCsv = !fileError &&
+            (header.empty() || std::fwrite(header.data(), 1, header.size(), file) == header.size()) &&
+            writeCsv(file, *this);
         const bool closed = std::fclose(file) == 0;
         const bool ready = wroteCsv && closed;
         if (ready) {

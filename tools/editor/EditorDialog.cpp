@@ -35,7 +35,7 @@ namespace Tweny2Editor {
         };
 
         constexpr FieldSpec FIELDS[] = {
-            {&FileDialogFields::mapPath, "Map CSV path", "maps/level.txt", 0, -1, true},
+            {&FileDialogFields::mapPath, "Map file path", "maps/level.tweny2map", 0, -1, true},
             {&FileDialogFields::tilesetPath, "Tileset image path", "assets/tileset.png", 1, -1, true},
             {&FileDialogFields::tileSize, "Tile size (px)", "32", 2, 0, false},
             {&FileDialogFields::tilesetColumns, "Tileset columns", "Auto", 2, 1, false},
@@ -386,7 +386,9 @@ namespace Tweny2Editor {
 
         const int messageY = layout.submit.y - 45;
         if (m_error.empty()) {
-            Ui::drawText(renderer, "Ctrl+V paste   Tab next field   Esc cancel", contentX, messageY,
+            const auto hint = m_mode == FileDialogMode::Open ? "Native maps use saved tileset settings." :
+                                                            "Ctrl+V paste   Tab next field   Esc cancel";
+            Ui::drawText(renderer, hint, contentX, messageY,
                          TEXT_SCALE, MUTED, contentWidth);
         } else {
             drawError(renderer, m_error, contentX, messageY, contentWidth);

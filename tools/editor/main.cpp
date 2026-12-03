@@ -3,6 +3,7 @@
 #include "MapDocument.h"
 #include "Playtest.h"
 #include "graphics/Texture.h"
+#include "graphics/TilemapAsset.h"
 
 #include <algorithm>
 #include <charconv>
@@ -40,11 +41,16 @@ namespace {
 
     void showUsage(std::ostream& out) {
         out << "Run Tweny2Editor without arguments to create or open a map in the editor.\n"
+            << "Open a native map with Tweny2Editor MAP.tweny2map.\n"
             << "Usage: Tweny2Editor MAP TILESET TILE_SIZE [--new COLUMNS ROWS] [--tileset-columns COUNT]\n"
             << "TILE_SIZE is the edge length of a tile in pixels. Columns default to the full tileset width.\n";
     }
 
     bool parseOptions(int argc, char** argv, Options& options) {
+        if (argc == 2) {
+            options.mapPath = fs::u8path(argv[1]);
+            return Tweny2::isTilemapAssetPath(options.mapPath);
+        }
         if (argc < 4 || !positiveInt(argv[3], options.tileSize)) {
             return false;
         }
@@ -163,53 +169,74 @@ namespace {
         enum class Drag { None, Paint, Erase, Pan };
 
         bool loadDocument(const Options& options, std::string& error) {
-            std::error_code pathError;
-            auto tilesetPath = fs::absolute(options.tilesetPath, pathError);
-            if (pathError) {
-                error = "Unable to resolve the tileset path. " + pathError.message();
-                return false;
+            const bool creating = options.newColumns != 0;
+            const bool useSavedSettings = !creating && Tweny2::isTilemapAssetPath(options.mapPath);
+            MapDocument document;
+            Tweny2::TilemapSettings settings;
+            if (useSavedSettings) {
+                if (!document.openNative(options.mapPath, error)) {
+                    return false;
+                }
+                settings = document.settings();
+            } else {
+                std::error_code pathError;
+                settings.tilesetPath = fs::absolute(options.tilesetPath, pathError);
+                if (pathError) {
+                    error = "Unable to resolve the tileset path. " + pathError.message();
+                    return false;
+                }
+                settings.tileSize = options.tileSize;
+                settings.tilesetColumns = options.tilesetColumns;
             }
             std::unique_ptr<Tweny2::Texture, ReleaseTexture> tileset(new Tweny2::Texture);
-            if (!tileset->load(m_renderer.get(), tilesetPath.u8string())) {
+            if (!tileset->load(m_renderer.get(), settings.tilesetPath.u8string())) {
                 error = "Unable to load the tileset. " + std::string(SDL_GetError());
                 return false;
             }
 
-            const int maxColumns = tileset->getWidth() / options.tileSize;
-            const int rows = tileset->getHeight() / options.tileSize;
-            const int columns = options.tilesetColumns == 0 ? maxColumns : options.tilesetColumns;
+            const int maxColumns = tileset->getWidth() / settings.tileSize;
+            const int rows = tileset->getHeight() / settings.tileSize;
+            const int columns = settings.tilesetColumns == 0 ? maxColumns : settings.tilesetColumns;
             if (rows <= 0 || columns <= 0 || columns > maxColumns || columns > (std::numeric_limits<int>::max() - 1) / rows) {
                 error = "The tile size and column count must fit the tileset image.";
                 return false;
             }
 
-            const int maxDimension = std::numeric_limits<int>::max() / options.tileSize;
+            const int maxDimension = std::numeric_limits<int>::max() / settings.tileSize;
             if (options.newColumns > maxDimension || options.newRows > maxDimension) {
                 error = "The map dimensions exceed the engine's pixel range.";
                 return false;
             }
             const int tileCount = columns * rows;
-            MapDocument document;
-            const bool creating = options.newColumns != 0;
-            const bool loaded = creating
-                ? document.create(options.mapPath, options.newColumns, options.newRows, error, tileCount)
-                : document.open(options.mapPath, tileCount, maxDimension, error);
+            bool loaded;
+            if (creating) {
+                loaded = document.create(options.mapPath, options.newColumns, options.newRows, error, tileCount);
+            } else if (useSavedSettings) {
+                loaded = document.setTileLimit(tileCount, error);
+            } else {
+                loaded = document.open(options.mapPath, tileCount, maxDimension, error);
+            }
             if (!loaded) {
                 return false;
+            }
+            const int tileSize = settings.tileSize;
+            const int userColumns = settings.tilesetColumns;
+            if (!useSavedSettings) {
+                settings.tilesetColumns = columns;
+                document.setSettings(std::move(settings));
             }
 
             auto fileName = document.path().filename().u8string();
             m_document = std::move(document);
             m_tileset = std::move(tileset);
-            m_tilesetPath = std::move(tilesetPath);
-            m_tilesetColumnOverride = options.tilesetColumns;
+            m_tilesetColumnOverride = userColumns;
             m_view.hasDocument = true;
-            m_view.tileSize = options.tileSize;
+            m_view.tileSize = tileSize;
             m_view.tilesetColumns = columns;
             m_view.tileCount = tileCount;
             m_view.selectedTile = 1;
             m_view.paletteRow = 0;
-            m_view.solidTiles = {2};
+            m_view.solidTiles = m_document.settings().solidTiles;
             m_view.fileName = std::move(fileName);
             m_view.status = creating ? "New map. Save to write the CSV." : "Map opened.";
             fitMap();
@@ -313,11 +340,12 @@ namespace {
             const auto entry = std::find(solidTiles.begin(), solidTiles.end(), tile);
             if (entry == solidTiles.end()) {
                 solidTiles.push_back(tile);
-                m_view.status = "Tile " + std::to_string(tile) + " blocks movement in Play mode.";
+                m_view.status = "Tile " + std::to_string(tile) + " marked solid.";
             } else {
                 solidTiles.erase(entry);
-                m_view.status = "Tile " + std::to_string(tile) + " is walkable in Play mode.";
+                m_view.status = "Tile " + std::to_string(tile) + " marked walkable.";
             }
+            m_document.setSolidTiles(solidTiles);
         }
 
         void startPlaytest() {
@@ -440,7 +468,7 @@ namespace {
             m_spaceDown = false;
             FileDialogFields fields;
             if (m_view.hasDocument) {
-                fields.tilesetPath = m_tilesetPath.u8string();
+                fields.tilesetPath = m_document.settings().tilesetPath.u8string();
                 fields.tileSize = std::to_string(m_view.tileSize);
                 if (m_tilesetColumnOverride > 0) {
                     fields.tilesetColumns = std::to_string(m_tilesetColumnOverride);
@@ -449,7 +477,7 @@ namespace {
                     const auto& original = m_document.path();
                     auto copy = original.stem();
                     copy += "-copy";
-                    copy += original.extension();
+                    copy += ".tweny2map";
                     fields.mapPath = (original.parent_path() / copy).u8string();
                 }
             }
@@ -511,14 +539,18 @@ namespace {
 
                 Options options;
                 options.mapPath = std::move(mapPath);
-                options.tilesetPath = dialogPath(fields.tilesetPath);
-                if (options.tilesetPath.empty() || !positiveInt(fields.tileSize, options.tileSize)) {
-                    m_dialog.setError("Enter a tileset image path and a positive tile size.");
-                    return;
-                }
-                if (!fields.tilesetColumns.empty() && !positiveInt(fields.tilesetColumns, options.tilesetColumns)) {
-                    m_dialog.setError("Enter a positive atlas column count or leave it empty for automatic.");
-                    return;
+                const bool useSavedSettings = m_dialog.mode() == FileDialogMode::Open &&
+                                              Tweny2::isTilemapAssetPath(options.mapPath);
+                if (!useSavedSettings) {
+                    options.tilesetPath = dialogPath(fields.tilesetPath);
+                    if (options.tilesetPath.empty() || !positiveInt(fields.tileSize, options.tileSize)) {
+                        m_dialog.setError("Enter a tileset image path and a positive tile size.");
+                        return;
+                    }
+                    if (!fields.tilesetColumns.empty() && !positiveInt(fields.tilesetColumns, options.tilesetColumns)) {
+                        m_dialog.setError("Enter a positive atlas column count or leave it empty for automatic.");
+                        return;
+                    }
                 }
                 if (m_dialog.mode() == FileDialogMode::New &&
                     (!positiveInt(fields.mapWidth, options.newColumns) || !positiveInt(fields.mapHeight, options.newRows))) {
@@ -760,7 +792,6 @@ namespace {
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> m_window{nullptr, SDL_DestroyWindow};
         std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> m_renderer{nullptr, SDL_DestroyRenderer};
         std::unique_ptr<Tweny2::Texture, ReleaseTexture> m_tileset;
-        fs::path m_tilesetPath;
         int m_tilesetColumnOverride = 0;
         MapDocument m_document;
         EditorDialog m_dialog;

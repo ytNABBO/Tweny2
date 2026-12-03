@@ -1,10 +1,12 @@
 #define SDL_MAIN_HANDLED
 #include "graphics/Tilemap.h"
+#include "graphics/TilemapAsset.h"
 #include "graphics/TilemapData.h"
 #include "physics/Collision.h"
 
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -129,6 +131,46 @@ namespace {
         require(map.collides(0.0f, 0.0f, 1.0f, 1.0f) && !map.collides(16.0f, 0.0f, 1.0f, 1.0f),
                 "A successful reload must reflect the new data and reuse the custom solid tile ID");
     }
+
+    void testNativeAsset() {
+        namespace fs = std::filesystem;
+        std::string error;
+        Tweny2::TilemapData map;
+        require(map.create(3, 2, error) && map.setTile(2, 1, 3), "Expected a native tile grid");
+
+        const auto relativeTileset = fs::path("native textures") / "tile sheet.png";
+        Tweny2::TilemapSettings settings;
+        settings.tilesetPath = fs::current_path() / relativeTileset;
+        settings.tileSize = 16;
+        settings.tilesetColumns = 3;
+        settings.solidTiles = {1, 3};
+        const fs::path original = "authored.TWENY2MAP";
+        require(Tweny2::isTilemapAssetPath(original), "Expected a case-insensitive native map suffix");
+        const bool saved = Tweny2::TilemapAsset::save(original, map, settings, error);
+        require(saved, "Native map save failed. " + error);
+
+        fs::create_directories("relocated");
+        const fs::path relocated = fs::path("relocated") / original;
+        fs::copy_file(original, relocated, fs::copy_options::overwrite_existing);
+        Tweny2::TilemapAsset asset;
+        const bool loaded = asset.load(relocated, error);
+        require(loaded, "Native map load failed. " + error);
+        require(asset.settings.tilesetPath == fs::current_path() / "relocated" / relativeTileset,
+                "A relocated map must resolve its tileset relative to the map location");
+        require(asset.settings.tileSize == 16 && asset.settings.tilesetColumns == 3 &&
+                asset.settings.solidTiles == settings.solidTiles, "Native map settings did not survive the round trip");
+        require(asset.data.columns() == 3 && asset.data.rows() == 2 && asset.data.tileAt(2, 1) == 3,
+                "Native map grid did not survive the round trip");
+
+        std::ofstream("invalid.tweny2map") << "TWENY2_TILEMAP 99\n";
+        require(!asset.load("invalid.tweny2map", error), "Expected unsupported asset version to fail");
+        std::ofstream("invalid-grid.tweny2map") << "TWENY2_TILEMAP 1\n"
+            "tileset \"tile sheet.png\"\ntile_size 16\ntileset_columns 3\nsolid_ids 1 3\ngrid\n0,broken\n";
+        require(!asset.load("invalid-grid.tweny2map", error) && error.find("line 7") != std::string::npos,
+                "Malformed native grid diagnostics must use the full file's line numbers");
+        require(asset.data.tileAt(2, 1) == 3 && asset.settings.solidTiles == settings.solidTiles,
+                "A failed reload must leave the previous native map intact");
+    }
 }
 
 int main() {
@@ -142,6 +184,7 @@ int main() {
         testSolidTileIDs(map);
         testEditedMapRoundTrip();
         testInMemorySnapshot();
+        testNativeAsset();
     } catch (const std::exception& error) {
         std::cerr << "Tilemap test failed. " << error.what() << '\n';
         return 1;

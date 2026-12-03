@@ -1,6 +1,7 @@
 #pragma once // Prevent this header from being included more than once in the same file
 
 #include <SDL2/SDL.h>
+#include <filesystem>
 #include <vector>
 #include <string>
 #include "Texture.h"
@@ -8,6 +9,8 @@
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
+    class AssetManager;
+
     // Handles a tile map — loading, drawing, and collisions
     class Tilemap {
         public:
@@ -19,11 +22,16 @@ namespace Tweny2 {
 
             // Load a snapshot of an in-memory map with the same texture and tile sizing rules.
             bool load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols);
+
+            // Load a native map and its tileset from the asset cache. A failed load preserves this map.
+            bool loadAsset(const std::filesystem::path& path, AssetManager& assets, SDL_Renderer* renderer,
+                           std::string& error);
             
             void draw(SDL_Renderer* renderer, float offsetX = 0.0f, float offsetY = 0.0f); // Draws the entire map to screen
 
             // Set the positive tile IDs that block movement. The default is ID 2.
-            // The selection persists across loads. An empty list disables tile collisions.
+            // CSV and snapshot loads keep this selection. Native maps supply their own solid IDs.
+            // An empty list disables tile collisions.
             void setSolidTiles(std::vector<int> tileIDs);
 
             bool isSolid(int tileID) const; // Returns true if the tile ID is solid

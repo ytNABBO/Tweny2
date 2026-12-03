@@ -1,9 +1,21 @@
 #include "MapDocument.h"
 
+#include <algorithm>
 #include <system_error>
 
 namespace Tweny2Editor {
     namespace {
+        std::filesystem::path openSource(const std::filesystem::path& path, std::string& error) {
+            // Keep the linked map's destination so saving preserves the link itself.
+            std::error_code fileError;
+            auto target = std::filesystem::canonical(path, fileError);
+            if (fileError) {
+                error = "Unable to open '" + path.u8string() + "': " + fileError.message();
+                return {};
+            }
+            return target;
+        }
+
         std::filesystem::path saveDestination(const std::filesystem::path& path, Tweny2::TilemapSaveMode mode,
                                               std::string& error) {
             if (path.filename().empty() || path.native().find(std::filesystem::path::value_type{})
@@ -43,14 +55,21 @@ namespace Tweny2Editor {
             }
             return target;
         }
+
+        void normalizeSolidTiles(std::vector<int>& solidTiles) {
+            std::sort(solidTiles.begin(), solidTiles.end());
+            solidTiles.erase(std::unique(solidTiles.begin(), solidTiles.end()), solidTiles.end());
+        }
+
+        bool sameSettings(const Tweny2::TilemapSettings& a, const Tweny2::TilemapSettings& b) {
+            return a.tilesetPath == b.tilesetPath && a.tileSize == b.tileSize &&
+                   a.tilesetColumns == b.tilesetColumns && a.solidTiles == b.solidTiles;
+        }
     }
 
     bool MapDocument::open(const std::filesystem::path& path, int maxTileId, int maxDimension, std::string& error) {
-        // Keep a linked map's destination so saving updates the map and preserves the link.
-        std::error_code fileError;
-        auto target = std::filesystem::canonical(path, fileError);
-        if (fileError) {
-            error = "Unable to open '" + path.u8string() + "': " + fileError.message();
+        auto target = openSource(path, error);
+        if (target.empty()) {
             return false;
         }
         Tweny2::TilemapData map;
@@ -58,9 +77,35 @@ namespace Tweny2Editor {
             return false;
         }
 
+        Tweny2::TilemapSettings defaults;
         m_path = std::move(target);
         m_map = std::move(map);
+        m_settings = std::move(defaults);
+        m_savedSettings.reset();
         m_maxTileId = maxTileId;
+        m_native = false;
+        resetHistory(true);
+        return true;
+    }
+
+    bool MapDocument::openNative(const std::filesystem::path& path, std::string& error) {
+        auto target = openSource(path, error);
+        if (target.empty()) {
+            return false;
+        }
+        Tweny2::TilemapAsset asset;
+        if (!asset.load(target, error)) {
+            return false;
+        }
+
+        normalizeSolidTiles(asset.settings.solidTiles);
+        auto savedSettings = asset.settings;
+        m_path = std::move(target);
+        m_map = std::move(asset.data);
+        m_settings = std::move(asset.settings);
+        m_savedSettings = std::move(savedSettings);
+        m_maxTileId = std::numeric_limits<int>::max();
+        m_native = true;
         resetHistory(true);
         return true;
     }
@@ -81,10 +126,45 @@ namespace Tweny2Editor {
             return false;
         }
 
+        Tweny2::TilemapSettings defaults;
+        const bool native = Tweny2::isTilemapAssetPath(path);
         m_path = std::move(target);
         m_map = std::move(map);
+        m_settings = std::move(defaults);
+        m_savedSettings.reset();
         m_maxTileId = maxTileId;
+        m_native = native;
         resetHistory(false);
+        return true;
+    }
+
+    void MapDocument::setSettings(Tweny2::TilemapSettings settings) {
+        normalizeSolidTiles(settings.solidTiles);
+        m_settings = std::move(settings);
+    }
+
+    void MapDocument::setSolidTiles(std::vector<int> solidTiles) {
+        normalizeSolidTiles(solidTiles);
+        m_settings.solidTiles = std::move(solidTiles);
+    }
+
+    bool MapDocument::setTileLimit(int maxTileId, std::string& error) {
+        if (maxTileId < 0) {
+            error = "The maximum tile ID must be nonnegative.";
+            return false;
+        }
+        for (int row = 0; row < m_map.rows(); ++row) {
+            for (int column = 0; column < m_map.columns(); ++column) {
+                const int id = m_map.tileAt(column, row);
+                if (id > maxTileId) {
+                    error = "Tile ID " + std::to_string(id) + " at column " + std::to_string(column) +
+                            ", row " + std::to_string(row) + " exceeds the tileset's maximum ID of " +
+                            std::to_string(maxTileId) + ".";
+                    return false;
+                }
+            }
+        }
+        m_maxTileId = maxTileId;
         return true;
     }
 
@@ -96,13 +176,7 @@ namespace Tweny2Editor {
 
         endStroke();
         const auto mode = m_newFile ? Tweny2::TilemapSaveMode::CreateNew : Tweny2::TilemapSaveMode::Replace;
-        if (!m_map.save(m_path, error, mode)) {
-            return false;
-        }
-
-        m_newFile = false;
-        m_savedPosition = m_position;
-        return true;
+        return saveRevision(m_path, m_native, error, mode);
     }
 
     bool MapDocument::saveAs(const std::filesystem::path& path, std::string& error, Tweny2::TilemapSaveMode mode) {
@@ -120,19 +194,37 @@ namespace Tweny2Editor {
         if (!m_stroke.empty()) {
             m_history.reserve(m_position + 1);
         }
-        if (!m_map.save(target, error, mode)) {
+        if (!saveRevision(target, Tweny2::isTilemapAssetPath(path), error, mode)) {
+            return false;
+        }
+
+        m_path = std::move(target);
+        return true;
+    }
+
+    bool MapDocument::saveRevision(const std::filesystem::path& path, bool native, std::string& error,
+                                   Tweny2::TilemapSaveMode mode) {
+        std::optional<Tweny2::TilemapSettings> savedSettings;
+        if (native) {
+            savedSettings.emplace(m_settings);
+        }
+        const bool saved = native ? Tweny2::TilemapAsset::save(path, m_map, m_settings, error, mode) :
+                                    m_map.save(path, error, mode);
+        if (!saved) {
             return false;
         }
 
         endStroke();
-        m_path = std::move(target);
+        m_native = native;
         m_newFile = false;
         m_savedPosition = m_position;
+        m_savedSettings = std::move(savedSettings);
         return true;
     }
 
     bool MapDocument::dirty() const {
-        return !m_savedPosition || *m_savedPosition != m_position || !m_stroke.empty();
+        return !m_savedPosition || *m_savedPosition != m_position || !m_stroke.empty() ||
+               (m_native && (!m_savedSettings || !sameSettings(m_settings, *m_savedSettings)));
     }
 
     void MapDocument::beginStroke() {
