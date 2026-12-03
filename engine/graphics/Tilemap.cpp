@@ -42,7 +42,25 @@ namespace Tweny2 {
             return LoadLimits{maxTileId, std::numeric_limits<int>::max() / tileSize};
         }
 
-        bool validateSnapshot(const TilemapData& data, const LoadLimits& limits, std::string& error) {
+        bool validateTiles(const TilemapData& data, int maxTileId, std::string& error) {
+            if (maxTileId == std::numeric_limits<int>::max()) {
+                return true;
+            }
+            for (int row = 0; row < data.rows(); ++row) {
+                for (int column = 0; column < data.columns(); ++column) {
+                    const int tileId = data.tileAt(column, row);
+                    if (tileId > maxTileId) {
+                        error = "tile ID " + std::to_string(tileId) + " at row " + std::to_string(row + 1) +
+                                ", column " + std::to_string(column + 1) + " is outside the tileset";
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        bool validateSnapshot(const TilemapData& data, const std::vector<TilemapLayer>& layers,
+                              const LoadLimits& limits, std::string& error) {
             if (data.columns() == 0 || data.rows() == 0) {
                 error = "the map data is empty";
                 return false;
@@ -51,17 +69,17 @@ namespace Tweny2 {
                 error = "map dimensions are too large";
                 return false;
             }
-            if (limits.maxTileId == std::numeric_limits<int>::max()) {
-                return true;
+            if (!validateTiles(data, limits.maxTileId, error)) {
+                return false;
             }
-            for (int row = 0; row < data.rows(); ++row) {
-                for (int column = 0; column < data.columns(); ++column) {
-                    const int tileId = data.tileAt(column, row);
-                    if (tileId > limits.maxTileId) {
-                        error = "tile ID " + std::to_string(tileId) + " at row " + std::to_string(row + 1) +
-                                ", column " + std::to_string(column + 1) + " is outside the tileset";
-                        return false;
-                    }
+            for (const auto& layer : layers) {
+                if (layer.data.columns() != data.columns() || layer.data.rows() != data.rows()) {
+                    error = "layer '" + layer.name + "' must match the base map's dimensions";
+                    return false;
+                }
+                if (!validateTiles(layer.data, limits.maxTileId, error)) {
+                    error = "layer '" + layer.name + "': " + error;
+                    return false;
                 }
             }
             return true;
@@ -95,15 +113,16 @@ namespace Tweny2 {
         return true;
     }
 
-    bool Tilemap::load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols) {
+    bool Tilemap::load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols,
+                       const std::vector<TilemapLayer>& layers) {
         std::string error;
         const auto limits = validateLoadOptions(tileset, tileSize, tilesetCols, error);
-        if (!limits || !validateSnapshot(data, *limits, error)) {
+        if (!limits || !validateSnapshot(data, layers, *limits, error)) {
             std::cerr << "Tilemap::load error: " << error << '\n';
             return false;
         }
 
-        applyLoadedMap(data, tileset, tileSize, tilesetCols);
+        applyLoadedMap(data, tileset, tileSize, tilesetCols, layers);
         return true;
     }
 
@@ -128,18 +147,21 @@ namespace Tweny2 {
         }
 
         const auto limits = validateLoadOptions(tileset, settings.tileSize, settings.tilesetColumns, error);
-        if (!limits || !validateSnapshot(asset.data, *limits, error)) {
+        if (!limits || !validateSnapshot(asset.data, asset.layers, *limits, error)) {
             return false;
         }
 
-        applyLoadedMap(std::move(asset.data), tileset, settings.tileSize, settings.tilesetColumns);
+        applyLoadedMap(std::move(asset.data), tileset, settings.tileSize, settings.tilesetColumns,
+                       std::move(asset.layers));
         setSolidTiles(std::move(asset.settings.solidTiles));
         error.clear();
         return true;
     }
 
-    void Tilemap::applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols) {
+    void Tilemap::applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols,
+                                  std::vector<TilemapLayer> layers) {
         m_map = std::move(data);
+        m_layers = std::move(layers);
         m_tileset = tileset;
         m_tileSize = tileSize;
         m_tilesetCols = tilesetCols;
@@ -152,9 +174,17 @@ namespace Tweny2 {
             return;
         }
 
-        for (int row = 0; row < m_map.rows(); row++) {
-            for (int col = 0; col < m_map.columns(); col++) {
-                int tileID = m_map.tileAt(col, row);
+        drawLayer(m_map, renderer, texture, offsetX, offsetY);
+        for (const auto& layer : m_layers) {
+            drawLayer(layer.data, renderer, texture, offsetX, offsetY);
+        }
+    }
+
+    void Tilemap::drawLayer(const TilemapData& data, SDL_Renderer* renderer, SDL_Texture* texture,
+                            float offsetX, float offsetY) const {
+        for (int row = 0; row < data.rows(); row++) {
+            for (int col = 0; col < data.columns(); col++) {
+                int tileID = data.tileAt(col, row);
                 
                 // Skip empty tiles
                 if (tileID == 0) {
@@ -195,7 +225,8 @@ namespace Tweny2 {
     }
 
     bool Tilemap::collides(float x, float y, float w, float h) const {
-        if (m_map.rows() == 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
+        if (m_map.rows() == 0 || m_solidTiles.empty() ||
+            !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
             return false;
         }
 
@@ -213,14 +244,19 @@ namespace Tweny2 {
         const int endCol = static_cast<int>(std::ceil(right / m_tileSize));
         const int endRow = static_cast<int>(std::ceil(bottom / m_tileSize));
 
-        for (int row = firstRow; row < endRow; row++) {
-            for (int col = firstCol; col < endCol; col++) {
-                if (isSolid(m_map.tileAt(col, row))) {
-                    return true; // Found a solid tile
+        const auto collidesLayer = [&](const TilemapData& data) {
+            for (int row = firstRow; row < endRow; ++row) {
+                for (int col = firstCol; col < endCol; ++col) {
+                    if (isSolid(data.tileAt(col, row))) {
+                        return true;
+                    }
                 }
             }
-        }
+            return false;
+        };
 
-        return false;
+        return collidesLayer(m_map) || std::any_of(m_layers.begin(), m_layers.end(), [&](const TilemapLayer& layer) {
+            return layer.collidable && collidesLayer(layer.data);
+        });
     }
 }

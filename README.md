@@ -31,7 +31,7 @@ Use `../MyGame/build/MyGame.exe` on Windows. The starter shows a rectangle that 
 
 ## Edit a tilemap
 
-Build the Tweny2 checkout and launch `./build/Tweny2Editor`. Choose **New** or **Open** and enter the map path. For a new map or an existing CSV, supply the tileset image path and square tile size in pixels. You can type or paste paths, or drop files into the focused path field. **New** also takes the map width and height in tiles. **Save As** writes a copy and makes it the active map. The editor asks before switching away from unsaved edits or replacing an existing file.
+Build the Tweny2 checkout and launch `./build/Tweny2Editor`. Choose **New** or **Open** and enter the map path. For a new map or an existing CSV, supply the tileset image path and square tile size in pixels. You can type or paste paths, or drop files into the focused path field. **New** also takes the map width and height in tiles. **Save As** writes a copy. The editor asks before switching away from unsaved edits or replacing an existing file.
 
 Save as `.tweny2map` to keep the grid, tileset path, tile size, atlas columns, and solid tile IDs together. When opening a `.tweny2map`, enter only the map path. You can use **Save As** to convert an existing CSV map. Keep the saved map and its tileset in the same relative locations when moving the project.
 
@@ -51,6 +51,10 @@ Map files use the same CSV format as `Tilemap::load()`. Pass the same tile size 
 Use **Play** or **F5** to test the current map, including unsaved edits. Move with **WASD** or the arrow keys. Press **Escape** or **F5** to return to editing. Move the pointer over a walkable tile before pressing **F5** to start there.
 
 Select a tile in the palette and use **Solid** to toggle whether it blocks movement. New maps and CSV previews start with tile ID 2 marked solid. `.tweny2map` files save these settings for the editor and engine. CSV files store tile IDs, so games using CSV can configure their own collision IDs with `Tilemap::setSolidTiles()`.
+
+In **Layers**, use **+** to add an overlay, then select its row before painting. Scroll over the panel to reach more layers. The top layer draws last. Use **Up**, **Down**, and **-** to reorder or remove overlays. Layer changes and brush strokes support undo and redo. **Base** always uses the Solid tiles for collision. Turn on **Collide** for an overlay to include its Solid tiles in Play mode and in your game.
+
+Save layered maps as `.tweny2map` to keep the layer order and collision settings. **Save As** to CSV exports the topmost non-empty tile in each cell and keeps the layered map open for editing.
 
 In a game, load a native map through `Tilemap::loadAsset()`. Pass the map path, an `AssetManager`, and the SDL renderer. The map uses the cached tileset and the saved solid tile IDs. Keep the asset manager and its texture cache alive while the map is in use.
 

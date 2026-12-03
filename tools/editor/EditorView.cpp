@@ -287,7 +287,8 @@ namespace Tweny2Editor {
         }
 
         void drawMap(SDL_Renderer* renderer, SDL_Texture* tileset, const Tweny2::TilemapData& map,
-                     const SDL_Rect& canvas, const EditorViewState& state) {
+                     const std::vector<Tweny2::TilemapLayer>& layers, const SDL_Rect& canvas,
+                     const EditorViewState& state) {
             const double cellSize = state.tileSize * state.zoom;
             const double originX = canvas.x + static_cast<double>(state.panX);
             const double originY = canvas.y + static_cast<double>(state.panY);
@@ -320,6 +321,9 @@ namespace Tweny2Editor {
                         fill(renderer, cell, (column % 2 == row % 2) ? CHECKER_DARK : CHECKER_LIGHT);
                     }
                     drawTile(renderer, tileset, state, map.tileAt(column, row), cell);
+                    for (const auto& layer : layers) {
+                        drawTile(renderer, tileset, state, layer.data.tileAt(column, row), cell);
+                    }
                 }
             }
 
@@ -400,8 +404,7 @@ namespace Tweny2Editor {
 
         void drawPalette(SDL_Renderer* renderer, SDL_Texture* tileset, const EditorLayout& layout,
                          const EditorViewState& state) {
-            const SDL_Rect panel{layout.palette.x - SIDEBAR_INSET, layout.canvas.y,
-                                 SIDEBAR_WIDTH, layout.canvas.h};
+            const auto& panel = layout.palettePanel;
             fill(renderer, panel, PANEL);
             outline(renderer, panel, BORDER);
 
@@ -451,6 +454,58 @@ namespace Tweny2Editor {
                 const int x = std::max(layout.palette.x + 132, layout.palette.x + layout.palette.w - width);
                 drawText(renderer, scroll, x, legendY + (14 - 7 * scale) / 2, scale, MUTED,
                          layout.palette.x + layout.palette.w - x);
+            }
+            if (state.playing) {
+                fill(renderer, {panel.x + 1, panel.y + 1, panel.w - 2, panel.h - 2}, {13, 20, 29, 110});
+            }
+        }
+
+        void drawLayers(SDL_Renderer* renderer, const std::vector<Tweny2::TilemapLayer>& layers,
+                        const EditorLayout& layout, const EditorViewState& state) {
+            const auto& panel = layout.layersPanel;
+            fill(renderer, panel, PANEL);
+            outline(renderer, panel, BORDER);
+            const bool editable = state.hasDocument && !state.playing;
+            const bool overlaySelected = state.activeLayer > 0 && state.activeLayer <= layers.size();
+            drawText(renderer, "LAYERS", layout.layerList.x, panel.y + 13, 2,
+                     state.hasDocument ? TEXT : DISABLED, 86);
+            drawButton(renderer, layout.addLayerButton, "+", editable);
+            drawButton(renderer, layout.removeLayerButton, "-", editable && overlaySelected);
+            drawButton(renderer, layout.layerUpButton, "UP", editable && overlaySelected && state.activeLayer < layers.size());
+            drawButton(renderer, layout.layerDownButton, "DOWN", editable && overlaySelected && state.activeLayer > 1);
+            const bool selectedCollision = state.hasDocument && (!overlaySelected || layers[state.activeLayer - 1].collidable);
+            drawButton(renderer, layout.layerCollisionButton, "COLLIDE", editable && overlaySelected, selectedCollision);
+
+            if (!state.hasDocument) {
+                return;
+            }
+            const auto count = layers.size() + 1;
+            for (int row = 0; row < layout.visibleLayerRows; ++row) {
+                const auto displayRow = state.layerRow + static_cast<std::size_t>(row);
+                if (displayRow >= count) {
+                    break;
+                }
+                const auto index = count - 1 - displayRow;
+                const bool selected = index == state.activeLayer;
+                const bool blocks = index == 0 || layers[index - 1].collidable;
+                const std::string_view name = index == 0 ? "Base" : std::string_view(layers[index - 1].name);
+                const SDL_Rect item{layout.layerList.x, layout.layerList.y + row * layout.layerRowHeight,
+                                    layout.layerList.w, layout.layerRowHeight - 2};
+                fill(renderer, item, selected ? ACCENT_BACKGROUND : CONTROL);
+                outline(renderer, item, selected ? ACCENT : BORDER);
+                drawText(renderer, name, item.x + 7, item.y + 3, 2, selected ? ACCENT : TEXT, item.w - 24);
+                if (blocks) {
+                    fill(renderer, {item.x + item.w - 11, item.y + 4, 3, item.h - 8}, WARNING);
+                }
+            }
+            const auto visible = static_cast<std::size_t>(layout.visibleLayerRows);
+            if (layout.layerList.h > 0 && count > visible) {
+                const SDL_Rect track{layout.layerList.x + layout.layerList.w + 5, layout.layerList.y, 3, layout.layerList.h};
+                const int thumbHeight = std::max(6, static_cast<int>(track.h * static_cast<double>(visible) / count));
+                const double position = static_cast<double>(state.layerRow) / (count - visible);
+                const int thumbY = track.y + static_cast<int>(position * (track.h - thumbHeight));
+                fill(renderer, track, BORDER);
+                fill(renderer, {track.x, thumbY, track.w, thumbHeight}, MUTED);
             }
             if (state.playing) {
                 fill(renderer, {panel.x + 1, panel.y + 1, panel.w - 2, panel.h - 2}, {13, 20, 29, 110});
@@ -527,11 +582,26 @@ namespace Tweny2Editor {
         const int sidebarX = width - MARGIN - SIDEBAR_WIDTH;
         const int workspaceHeight = std::max(0, height - WORKSPACE_Y - FOOTER_HEIGHT);
         layout.canvas = {MARGIN, WORKSPACE_Y, std::max(0, sidebarX - 2 * MARGIN), workspaceHeight};
+        const int layersHeight = std::min(workspaceHeight, std::clamp(workspaceHeight / 4, 110, 176));
+        const int paletteHeight = std::max(0, workspaceHeight - layersHeight - 8);
+        const int layersY = WORKSPACE_Y + workspaceHeight - layersHeight;
+        const int sidebarContentX = sidebarX + SIDEBAR_INSET;
+        const int actionY = layersY + layersHeight - 28;
+        layout.palettePanel = {sidebarX, WORKSPACE_Y, SIDEBAR_WIDTH, paletteHeight};
+        layout.layersPanel = {sidebarX, layersY, SIDEBAR_WIDTH, layersHeight};
         layout.paletteColumns = PALETTE_COLUMNS;
-        layout.visiblePaletteRows = std::max(0, workspaceHeight - PALETTE_TOP - PALETTE_BOTTOM) / PALETTE_CELL_SIZE;
-        layout.palette = {sidebarX + SIDEBAR_INSET, WORKSPACE_Y + PALETTE_TOP,
+        layout.visiblePaletteRows = std::max(0, paletteHeight - PALETTE_TOP - PALETTE_BOTTOM) / PALETTE_CELL_SIZE;
+        layout.palette = {sidebarContentX, WORKSPACE_Y + PALETTE_TOP,
                           layout.paletteColumns * PALETTE_CELL_SIZE, layout.visiblePaletteRows * PALETTE_CELL_SIZE};
         layout.solidButton = {layout.palette.x + 96, WORKSPACE_Y + 33, 96, 26};
+        layout.visibleLayerRows = std::max(0, layersHeight - 65) / layout.layerRowHeight;
+        layout.layerList = {sidebarContentX, layersY + 34, SIDEBAR_WIDTH - 2 * SIDEBAR_INSET,
+                            layout.visibleLayerRows * layout.layerRowHeight};
+        layout.addLayerButton = {sidebarContentX + 116, layersY + 8, 36, 22};
+        layout.removeLayerButton = {sidebarContentX + 156, layersY + 8, 36, 22};
+        layout.layerUpButton = {sidebarContentX, actionY, 32, 22};
+        layout.layerDownButton = {sidebarContentX + 38, actionY, 54, 22};
+        layout.layerCollisionButton = {sidebarContentX + 100, actionY, 92, 22};
         int buttonX = MARGIN;
         const auto toolbarButton = [&buttonX](int buttonWidth, int gap = 8) {
             const SDL_Rect button{buttonX, TOOLBAR_Y, buttonWidth, TOOLBAR_HEIGHT};
@@ -562,7 +632,8 @@ namespace Tweny2Editor {
     }
 
     void drawEditor(SDL_Renderer* renderer, SDL_Texture* tileset, const Tweny2::TilemapData& map,
-                    const EditorLayout& layout, const EditorViewState& state) {
+                    const std::vector<Tweny2::TilemapLayer>& layers, const EditorLayout& layout,
+                    const EditorViewState& state) {
         if (layout.width <= 0 || layout.height <= 0) {
             return;
         }
@@ -573,11 +644,12 @@ namespace Tweny2Editor {
         SDL_RenderClear(renderer);
         drawToolbar(renderer, layout, state);
         if (state.hasDocument) {
-            drawMap(renderer, tileset, map, layout.canvas, state);
+            drawMap(renderer, tileset, map, layers, layout.canvas, state);
         } else {
             drawEmptyWorkspace(renderer, layout.canvas);
         }
         drawPalette(renderer, tileset, layout, state);
+        drawLayers(renderer, layers, layout, state);
         drawStatus(renderer, map, layout, state);
     }
 }

@@ -20,8 +20,9 @@ namespace Tweny2 {
             // tilesetCols — number of columns in the tileset
             bool load(const std::string& mapPath, Texture* tileset, int tileSize, int tilesetCols);
 
-            // Load a snapshot of an in-memory map with the same texture and tile sizing rules.
-            bool load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols);
+            // Load a snapshot of an in-memory map and any overlays, in bottom-to-top order.
+            bool load(const TilemapData& data, Texture* tileset, int tileSize, int tilesetCols,
+                      const std::vector<TilemapLayer>& layers = {});
 
             // Load a native map and its tileset from the asset cache. A failed load preserves this map.
             bool loadAsset(const std::filesystem::path& path, AssetManager& assets, SDL_Renderer* renderer,
@@ -43,9 +44,13 @@ namespace Tweny2 {
             int getHeightPixels() const { return m_map.rows() * m_tileSize; } // Returns map height in px
 
         private:
-            void applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols);
+            void applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols,
+                                std::vector<TilemapLayer> layers = {});
+            void drawLayer(const TilemapData& data, SDL_Renderer* renderer, SDL_Texture* texture,
+                           float offsetX, float offsetY) const;
 
             TilemapData m_map;
+            std::vector<TilemapLayer> m_layers;
             Texture* m_tileset = nullptr; // Tileset — texture pointer (does not own it)
             int m_tileSize = 32; // Size of each tile in pixels
             int m_tilesetCols = 1; // Number of columns in the tileset

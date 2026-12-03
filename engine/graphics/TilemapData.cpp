@@ -74,6 +74,10 @@ namespace {
         return nullptr;
     }
 
+    bool writeText(std::FILE* file, std::string_view text) {
+        return text.empty() || std::fwrite(text.data(), 1, text.size(), file) == text.size();
+    }
+
     bool writeCsv(std::FILE* file, const Tweny2::TilemapData& map) {
         for (int row = 0; row < map.rows(); ++row) {
             for (int column = 0; column < map.columns(); ++column) {
@@ -108,25 +112,42 @@ namespace Tweny2 {
     }
 
     bool TilemapData::readCsv(std::istream& stream, const std::filesystem::path& sourcePath,
-                              int maxTileId, int maxDimension, std::string& error, std::size_t precedingLines) {
+                             int maxTileId, int maxDimension, std::string& error, std::size_t precedingLines,
+                             int expectedColumns, int expectedRows) {
         if (!validateCsvLimits(maxTileId, maxDimension, error)) {
             return false;
         }
 
+        const bool fixedShape = expectedColumns != 0 || expectedRows != 0;
+        if (fixedShape && (expectedColumns <= 0 || expectedColumns > maxDimension ||
+                           expectedRows <= 0 || expectedRows > maxDimension)) {
+            error = "invalid grid dimensions in '" + sourcePath.u8string() + "'";
+            return false;
+        }
+
         std::vector<int> tiles;
-        int columns = 0;
+        int columns = expectedColumns;
         int rows = 0;
         std::size_t lineNumber = precedingLines;
         std::string line;
-        while (std::getline(stream, line)) {
+        while ((!fixedShape || rows < expectedRows) && std::getline(stream, line)) {
             ++lineNumber;
             std::string_view cells = trim(line);
             if (cells.empty()) {
+                if (fixedShape) {
+                    error = csvLocation(sourcePath, lineNumber) + ": expected a grid row";
+                    return false;
+                }
                 continue;
             }
 
             int count = 0;
             for (;;) {
+                if (fixedShape && count == columns) {
+                    error = csvLocation(sourcePath, lineNumber) + ": expected "
+                        + std::to_string(columns) + " columns";
+                    return false;
+                }
                 if (count == maxDimension || rows == maxDimension || tiles.size() == tiles.max_size()) {
                     error = "map dimensions are too large in '" + sourcePath.u8string() + "'";
                     return false;
@@ -153,7 +174,7 @@ namespace Tweny2 {
                 cells.remove_prefix(comma + 1);
             }
 
-            if (rows == 0) {
+            if (rows == 0 && !fixedShape) {
                 columns = count;
             } else if (count != columns) {
                 error = csvLocation(sourcePath, lineNumber) + ": expected " + std::to_string(columns)
@@ -163,8 +184,13 @@ namespace Tweny2 {
             ++rows;
         }
 
-        if (stream.bad() || !stream.eof()) {
+        const bool complete = fixedShape && rows == expectedRows;
+        if (stream.bad() || (!complete && !stream.eof())) {
             error = "could not read '" + sourcePath.u8string() + "'";
+            return false;
+        }
+        if (fixedShape && !complete) {
+            error = csvLocation(sourcePath, lineNumber + 1) + ": expected another grid row";
             return false;
         }
         if (rows == 0) {
@@ -207,7 +233,8 @@ namespace Tweny2 {
     }
 
     bool TilemapData::saveCsv(const std::filesystem::path& path, std::string& error,
-                              TilemapSaveMode mode, std::string_view header) const {
+                             TilemapSaveMode mode, std::string_view header,
+                             const std::vector<CsvSection>& extraSections) const {
         if (m_tiles.empty()) {
             error = "no map to save";
             return false;
@@ -235,9 +262,13 @@ namespace Tweny2 {
             }
         }
 #endif
-        const bool wroteCsv = !fileError &&
-            (header.empty() || std::fwrite(header.data(), 1, header.size(), file) == header.size()) &&
-            writeCsv(file, *this);
+        bool wroteCsv = !fileError && writeText(file, header) && writeCsv(file, *this);
+        for (const auto& section : extraSections) {
+            if (!wroteCsv) {
+                break;
+            }
+            wroteCsv = writeText(file, section.header) && writeCsv(file, section.data);
+        }
         const bool closed = std::fclose(file) == 0;
         const bool ready = wroteCsv && closed;
         if (ready) {

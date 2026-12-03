@@ -171,6 +171,46 @@ namespace {
         require(asset.data.tileAt(2, 1) == 3 && asset.settings.solidTiles == settings.solidTiles,
                 "A failed reload must leave the previous native map intact");
     }
+
+    void testLayeredAsset() {
+        std::string error;
+        Tweny2::TilemapData base;
+        require(base.create(3, 2, error) && base.setTile(0, 0, 2), "Expected a base grid with a solid tile");
+        Tweny2::TilemapLayer walls;
+        walls.name = "Raised walls";
+        walls.collidable = true;
+        require(walls.data.create(3, 2, error) && walls.data.setTile(1, 0, 2), "Expected a collidable overlay");
+        Tweny2::TilemapLayer decoration;
+        decoration.name = "Tree tops";
+        require(decoration.data.create(3, 2, error) && decoration.data.setTile(2, 0, 2), "Expected a visual overlay");
+
+        Tweny2::TilemapSettings settings;
+        settings.tilesetPath = "native textures/tile sheet.png";
+        const std::filesystem::path path = "layered.tweny2map";
+        const bool saved = Tweny2::TilemapAsset::save(path, base, settings, {walls, decoration}, error);
+        require(saved, "Expected a layered asset save. " + error);
+
+        Tweny2::TilemapAsset asset;
+        const bool loaded = asset.load(path, error);
+        require(loaded, "Expected a layered asset load. " + error);
+        require(asset.layers.size() == 2 && asset.layers[0].name == walls.name && asset.layers[0].collidable &&
+                asset.layers[1].name == decoration.name && !asset.layers[1].collidable,
+                "Layer order, names, and collision settings must survive a native round trip");
+
+        Tweny2::Tilemap runtime;
+        require(runtime.load(asset.data, nullptr, 32, 1, asset.layers), "Expected a layered runtime snapshot");
+        require(runtime.collides(0, 0, 1, 1) && runtime.collides(32, 0, 1, 1) && !runtime.collides(64, 0, 1, 1),
+                "Base and collidable layer tiles should block movement while visual overlays remain walkable");
+        require(runtime.load(asset.data, nullptr, 32, 1) && !runtime.collides(32, 0, 1, 1),
+                "A single-layer load must clear old overlay collisions");
+
+        require(walls.data.create(1, 1, error), "Expected a mismatched layer grid for rejection");
+        require(!Tweny2::TilemapAsset::save(path, base, settings, {walls}, error),
+                "Mismatched overlay dimensions must fail before replacing a native map");
+        require(asset.load(path, error) && asset.layers.size() == 2, "A failed layered save must preserve the file");
+        std::ofstream(path, std::ios::app) << "unexpected trailing data\n";
+        require(!asset.load(path, error) && asset.layers.size() == 2, "A failed layered load must preserve the asset");
+    }
 }
 
 int main() {
@@ -185,6 +225,7 @@ int main() {
         testEditedMapRoundTrip();
         testInMemorySnapshot();
         testNativeAsset();
+        testLayeredAsset();
     } catch (const std::exception& error) {
         std::cerr << "Tilemap test failed. " << error.what() << '\n';
         return 1;

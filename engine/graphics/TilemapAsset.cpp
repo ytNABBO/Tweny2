@@ -14,24 +14,37 @@
 namespace Tweny2 {
     namespace {
         constexpr std::string_view FORMAT = "TWENY2_TILEMAP";
-        constexpr std::string_view VERSION = "1";
-        constexpr std::size_t HEADER_LINES = 6;
+        constexpr std::string_view SINGLE_GRID_VERSION = "1";
+        constexpr std::string_view LAYERED_VERSION = "2";
+
+        struct MapHeader {
+            bool layered = false;
+            int columns = 0;
+            int rows = 0;
+            int layerCount = 0;
+        };
 
         bool hasFilename(const std::filesystem::path& path) {
             const auto& text = path.native();
             return !path.filename().empty() && text.find(std::filesystem::path::value_type{}) == text.npos;
         }
 
-        bool validReference(std::string_view path) {
-            return !path.empty() && path.find('\0') == path.npos && path.find_first_of("\r\n") == path.npos;
+        bool validSingleLineText(std::string_view text) {
+            return !text.empty() && text.find('\0') == text.npos && text.find_first_of("\r\n") == text.npos;
+        }
+
+        bool parseInt(std::string_view text, int& number) {
+            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+            return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
         }
 
         bool positiveInt(std::string_view text, int& number) {
-            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
-            return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && number > 0;
+            return parseInt(text, number) && number > 0;
         }
 
-        bool readField(std::istream& file, std::istringstream& value, std::string_view name, std::string& error) {
+        bool readField(std::istream& file, std::istringstream& value, std::string_view name,
+                       std::size_t& lineNumber, std::string& error) {
+            ++lineNumber;
             std::string line;
             if (std::getline(file, line)) {
                 value.clear();
@@ -51,8 +64,8 @@ namespace Tweny2 {
         }
 
         bool readSize(std::istream& file, std::istringstream& value, std::string_view name,
-                      int& size, std::string& error) {
-            if (!readField(file, value, name, error)) {
+                      int& size, std::size_t& lineNumber, std::string& error) {
+            if (!readField(file, value, name, lineNumber, error)) {
                 return false;
             }
             std::string token;
@@ -63,31 +76,58 @@ namespace Tweny2 {
             return true;
         }
 
-        bool readHeader(std::istream& file, TilemapSettings& settings, std::string& reference, std::string& error) {
-            std::istringstream value;
-            value.imbue(std::locale::classic());
-            if (!readField(file, value, FORMAT, error)) {
+        bool readLayeredHeader(std::istream& file, std::istringstream& value, MapHeader& header,
+                               int tileSize, std::size_t& lineNumber, std::string& error) {
+            std::string columns;
+            std::string rows;
+            if (!readField(file, value, "size", lineNumber, error) || !(value >> columns >> rows) ||
+                !positiveInt(columns, header.columns) || !positiveInt(rows, header.rows) || !endOfField(value)) {
+                error = "expected positive column and row counts in 'size'";
                 return false;
             }
-            std::string version;
-            if (!(value >> version) || version != VERSION || !endOfField(value)) {
-                error = "unsupported tilemap version, expected version " + std::string(VERSION);
+            const int maxDimension = std::numeric_limits<int>::max() / tileSize;
+            if (header.columns > maxDimension || header.rows > maxDimension) {
+                error = "map dimensions are too large for the tile size";
                 return false;
             }
 
-            if (!readField(file, value, "tileset", error)) {
+            std::string count;
+            if (!readField(file, value, "layers", lineNumber, error) || !(value >> count) ||
+                !parseInt(count, header.layerCount) || header.layerCount < 0 || !endOfField(value)) {
+                error = "expected a non-negative overlay count in 'layers'";
+                return false;
+            }
+            return true;
+        }
+
+        bool readHeader(std::istream& file, TilemapSettings& settings, std::string& reference,
+                        MapHeader& header, std::size_t& lineNumber, std::string& error) {
+            std::istringstream value;
+            value.imbue(std::locale::classic());
+            if (!readField(file, value, FORMAT, lineNumber, error)) {
+                return false;
+            }
+            std::string version;
+            if (!(value >> version) || (version != SINGLE_GRID_VERSION && version != LAYERED_VERSION) ||
+                !endOfField(value)) {
+                error = "unsupported tilemap version, expected version 1 or 2";
+                return false;
+            }
+            header.layered = version == LAYERED_VERSION;
+
+            if (!readField(file, value, "tileset", lineNumber, error)) {
                 return false;
             }
             value >> std::ws;
             if (value.peek() != '"' || !(value >> std::quoted(reference)) ||
-                !validReference(reference) || !endOfField(value)) {
+                !validSingleLineText(reference) || !endOfField(value)) {
                 error = "expected a quoted tileset path on one line";
                 return false;
             }
 
-            if (!readSize(file, value, "tile_size", settings.tileSize, error) ||
-                !readSize(file, value, "tileset_columns", settings.tilesetColumns, error) ||
-                !readField(file, value, "solid_ids", error)) {
+            if (!readSize(file, value, "tile_size", settings.tileSize, lineNumber, error) ||
+                !readSize(file, value, "tileset_columns", settings.tilesetColumns, lineNumber, error) ||
+                !readField(file, value, "solid_ids", lineNumber, error)) {
                 return false;
             }
             settings.solidTiles.clear();
@@ -100,13 +140,38 @@ namespace Tweny2 {
                 settings.solidTiles.push_back(id);
             }
 
-            if (!readField(file, value, "grid", error)) {
+            if (header.layered && !readLayeredHeader(file, value, header, settings.tileSize, lineNumber, error)) {
+                return false;
+            }
+
+            if (!readField(file, value, "grid", lineNumber, error)) {
                 return false;
             }
             if (!endOfField(value)) {
                 error = "expected the grid data to start on the next line";
                 return false;
             }
+            return true;
+        }
+
+        bool readLayer(std::istream& file, std::istringstream& value, TilemapLayer& layer,
+                       std::size_t& lineNumber, std::string& error) {
+            if (!readField(file, value, "layer", lineNumber, error)) {
+                error = "expected an overlay layer declaration";
+                return false;
+            }
+            value >> std::ws;
+            if (value.peek() != '"' || !(value >> std::quoted(layer.name)) || !validSingleLineText(layer.name) ||
+                (value.peek() != ' ' && value.peek() != '\t')) {
+                error = "expected a quoted non-empty layer name followed by a collision flag";
+                return false;
+            }
+            std::string collision;
+            if (!(value >> collision) || (collision != "0" && collision != "1") || !endOfField(value)) {
+                error = "expected a layer collision flag of 0 or 1";
+                return false;
+            }
+            layer.collidable = collision == "1";
             return true;
         }
     }
@@ -145,7 +210,12 @@ namespace Tweny2 {
 
             TilemapAsset next;
             std::string reference;
-            if (!readHeader(file, next.settings, reference, error)) {
+            MapHeader header;
+            std::size_t line = 0;
+            if (!readHeader(file, next.settings, reference, header, line, error)) {
+                if (header.layered) {
+                    error += " at line " + std::to_string(line);
+                }
                 error += " in '" + path.u8string() + "'";
                 return false;
             }
@@ -159,9 +229,39 @@ namespace Tweny2 {
             }
 
             const int maxTileId = std::numeric_limits<int>::max();
-            if (!next.data.readCsv(file, path, maxTileId, maxTileId / next.settings.tileSize, error, HEADER_LINES)) {
+            const int maxDimension = maxTileId / next.settings.tileSize;
+            if (!next.data.readCsv(file, path, maxTileId, maxDimension, error, line,
+                                   header.columns, header.rows)) {
                 return false;
             }
+
+            if (header.layered) {
+                line += static_cast<std::size_t>(header.rows);
+                std::istringstream value;
+                value.imbue(std::locale::classic());
+                for (int index = 0; index < header.layerCount; ++index) {
+                    TilemapLayer layer;
+                    if (!readLayer(file, value, layer, line, error)) {
+                        error += " at line " + std::to_string(line) + " in '" + path.u8string() + "'";
+                        return false;
+                    }
+                    if (!layer.data.readCsv(file, path, maxTileId, maxDimension, error, line,
+                                            header.columns, header.rows)) {
+                        return false;
+                    }
+                    line += static_cast<std::size_t>(header.rows);
+                    next.layers.push_back(std::move(layer));
+                }
+                if (file.peek() != std::char_traits<char>::eof()) {
+                    error = "unexpected input at line " + std::to_string(line + 1) + " in '" + path.u8string() + "'";
+                    return false;
+                }
+                if (file.bad() || !file.eof()) {
+                    error = "could not read '" + path.u8string() + "'";
+                    return false;
+                }
+            }
+
             *this = std::move(next);
             return true;
         } catch (const std::filesystem::filesystem_error& fileError) {
@@ -172,6 +272,12 @@ namespace Tweny2 {
 
     bool TilemapAsset::save(const std::filesystem::path& path, const TilemapData& data,
                            const TilemapSettings& settings, std::string& error, TilemapSaveMode mode) {
+        return save(path, data, settings, {}, error, mode);
+    }
+
+    bool TilemapAsset::save(const std::filesystem::path& path, const TilemapData& data,
+                           const TilemapSettings& settings, const std::vector<TilemapLayer>& layers,
+                           std::string& error, TilemapSaveMode mode) {
         if (!hasFilename(path)) {
             error = "expected a tilemap filename without null bytes";
             return false;
@@ -189,9 +295,23 @@ namespace Tweny2 {
             error = "map dimensions are too large for the tile size";
             return false;
         }
+        if (layers.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            error = "too many overlay layers";
+            return false;
+        }
+        for (const auto& layer : layers) {
+            if (!validSingleLineText(layer.name)) {
+                error = "expected a non-empty overlay layer name on one line without null bytes";
+                return false;
+            }
+            if (layer.data.columns() != data.columns() || layer.data.rows() != data.rows()) {
+                error = "layer '" + layer.name + "' must match the base grid dimensions";
+                return false;
+            }
+        }
 
         try {
-            if (!hasFilename(settings.tilesetPath) || !validReference(settings.tilesetPath.generic_u8string())) {
+            if (!hasFilename(settings.tilesetPath) || !validSingleLineText(settings.tilesetPath.generic_u8string())) {
                 error = "expected a tileset filename on one line without null bytes";
                 return false;
             }
@@ -201,14 +321,14 @@ namespace Tweny2 {
             const auto tileset = std::filesystem::weakly_canonical(std::filesystem::absolute(settings.tilesetPath));
             const auto relative = tileset.lexically_relative(directory);
             const auto reference = (relative.empty() ? tileset : relative).generic_u8string();
-            if (!validReference(reference)) {
+            if (!validSingleLineText(reference)) {
                 error = "expected a tileset path on one line without null bytes";
                 return false;
             }
 
             std::ostringstream header;
             header.imbue(std::locale::classic());
-            header << FORMAT << ' ' << VERSION << '\n'
+            header << FORMAT << ' ' << (layers.empty() ? SINGLE_GRID_VERSION : LAYERED_VERSION) << '\n'
                    << "tileset " << std::quoted(reference) << '\n'
                    << "tile_size " << settings.tileSize << '\n'
                    << "tileset_columns " << settings.tilesetColumns << '\n'
@@ -216,8 +336,21 @@ namespace Tweny2 {
             for (int id : settings.solidTiles) {
                 header << ' ' << id;
             }
-            header << "\ngrid\n";
-            return data.saveCsv(destination, error, mode, header.str());
+            header << '\n';
+            if (!layers.empty()) {
+                header << "size " << data.columns() << ' ' << data.rows() << '\n'
+                       << "layers " << layers.size() << '\n';
+            }
+            header << "grid\n";
+
+            std::vector<TilemapData::CsvSection> extraSections;
+            extraSections.reserve(layers.size());
+            for (const auto& layer : layers) {
+                std::ostringstream declaration;
+                declaration << "layer " << std::quoted(layer.name) << ' ' << (layer.collidable ? '1' : '0') << '\n';
+                extraSections.push_back({declaration.str(), layer.data});
+            }
+            return data.saveCsv(destination, error, mode, header.str(), extraSections);
         } catch (const std::filesystem::filesystem_error& fileError) {
             error = fileError.what();
             return false;

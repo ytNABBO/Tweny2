@@ -17,6 +17,7 @@ namespace Tweny2 {
     struct TilemapAsset {
         TilemapData data;
         TilemapSettings settings;
+        std::vector<TilemapLayer> layers;
 
         // Resolve the tileset from the map's directory. A failed load preserves this asset.
         bool load(const std::filesystem::path& path, std::string& error);
@@ -25,6 +26,9 @@ namespace Tweny2 {
         static bool save(const std::filesystem::path& path, const TilemapData& data,
                          const TilemapSettings& settings, std::string& error,
                          TilemapSaveMode mode = TilemapSaveMode::Replace);
+        static bool save(const std::filesystem::path& path, const TilemapData& data,
+                         const TilemapSettings& settings, const std::vector<TilemapLayer>& layers,
+                         std::string& error, TilemapSaveMode mode = TilemapSaveMode::Replace);
     };
 
     bool isTilemapAssetPath(const std::filesystem::path& path);

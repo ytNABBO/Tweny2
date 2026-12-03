@@ -12,10 +12,18 @@ namespace Tweny2Editor {
         constexpr float TILES_PER_SECOND = 4.0f;
         constexpr float MAX_DELTA_TIME = 0.05f;
 
-        SDL_Point findSpawn(const Tweny2::TilemapData& map, const Tweny2::Tilemap& collisionMap,
+        Tweny2::AABB bodyAt(SDL_Point tile, int tileSize) {
+            const float size = tileSize * BODY_TILE_FRACTION;
+            const float inset = (tileSize - size) * 0.5f;
+            return {static_cast<float>(tile.x * tileSize) + inset,
+                    static_cast<float>(tile.y * tileSize) + inset, size, size};
+        }
+
+        SDL_Point findSpawn(const Tweny2::TilemapData& map, const Tweny2::Tilemap& collisionMap, int tileSize,
                             SDL_Point preferred) {
             const auto walkable = [&](SDL_Point tile) {
-                return !collisionMap.isSolid(map.tileAt(tile.x, tile.y));
+                const auto body = bodyAt(tile, tileSize);
+                return !collisionMap.collides(body.x, body.y, body.w, body.h);
             };
             if (preferred.x >= 0 && preferred.x < map.columns() &&
                 preferred.y >= 0 && preferred.y < map.rows() && walkable(preferred)) {
@@ -64,20 +72,21 @@ namespace Tweny2Editor {
     }
 
     bool Playtest::start(const Tweny2::TilemapData& map, int tileSize, const std::vector<int>& solidTiles,
-                         SDL_Point preferredTile, SDL_Rect viewport, std::string& error) {
+                         SDL_Point preferredTile, SDL_Rect viewport, std::string& error,
+                         const std::vector<Tweny2::TilemapLayer>& layers) {
         if (viewport.w <= 0 || viewport.h <= 0) {
             error = "Playtest needs a visible canvas.";
             return false;
         }
 
         Tweny2::Tilemap collisionMap;
-        if (!collisionMap.load(map, nullptr, tileSize, 1)) {
+        if (!collisionMap.load(map, nullptr, tileSize, 1, layers)) {
             error = "Playtest could not load the current map for collision.";
             return false;
         }
         collisionMap.setSolidTiles(solidTiles);
 
-        const SDL_Point spawn = findSpawn(map, collisionMap, preferredTile);
+        const SDL_Point spawn = findSpawn(map, collisionMap, tileSize, preferredTile);
         if (spawn.x < 0) {
             error = "The map has no walkable tiles for playtesting.";
             return false;
@@ -88,10 +97,7 @@ namespace Tweny2Editor {
         m_canvasSize = {viewport.w, viewport.h};
         m_zoom = PREVIEW_TILE_PIXELS / tileSize;
 
-        const float bodySize = tileSize * BODY_TILE_FRACTION;
-        const float inset = (tileSize - bodySize) * 0.5f;
-        m_body = {static_cast<float>(spawn.x * tileSize) + inset,
-                  static_cast<float>(spawn.y * tileSize) + inset, bodySize, bodySize};
+        m_body = bodyAt(spawn, tileSize);
 
         const int worldWidth = m_collisionMap.getWidthPixels();
         const int worldHeight = m_collisionMap.getHeightPixels();

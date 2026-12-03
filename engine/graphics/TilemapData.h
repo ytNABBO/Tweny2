@@ -30,10 +30,17 @@ namespace Tweny2 {
         private:
             friend struct TilemapAsset;
 
+            struct CsvSection {
+                std::string header;
+                const TilemapData& data;
+            };
+
             bool readCsv(std::istream& stream, const std::filesystem::path& sourcePath,
-                         int maxTileId, int maxDimension, std::string& error, std::size_t precedingLines = 0);
+                         int maxTileId, int maxDimension, std::string& error, std::size_t precedingLines = 0,
+                         int expectedColumns = 0, int expectedRows = 0);
             bool saveCsv(const std::filesystem::path& path, std::string& error,
-                         TilemapSaveMode mode, std::string_view header) const;
+                         TilemapSaveMode mode, std::string_view header,
+                         const std::vector<CsvSection>& extraSections = {}) const;
 
             bool contains(int column, int row) const;
             std::size_t index(int column, int row) const;
@@ -41,5 +48,11 @@ namespace Tweny2 {
             int m_columns = 0;
             int m_rows = 0;
             std::vector<int> m_tiles;
+    };
+
+    struct TilemapLayer {
+        std::string name;
+        TilemapData data;
+        bool collidable = false;
     };
 }

@@ -1,12 +1,14 @@
 #pragma once
 
 #include <SDL2/SDL.h>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace Tweny2 {
     class TilemapData;
+    struct TilemapLayer;
 }
 
 namespace Tweny2Editor {
@@ -26,7 +28,15 @@ namespace Tweny2Editor {
         int width = 0;
         int height = 0;
         SDL_Rect canvas{};
+        SDL_Rect palettePanel{};
         SDL_Rect palette{};
+        SDL_Rect layersPanel{};
+        SDL_Rect layerList{};
+        SDL_Rect addLayerButton{};
+        SDL_Rect removeLayerButton{};
+        SDL_Rect layerUpButton{};
+        SDL_Rect layerDownButton{};
+        SDL_Rect layerCollisionButton{};
         SDL_Rect newButton{};
         SDL_Rect openButton{};
         SDL_Rect saveButton{};
@@ -39,6 +49,8 @@ namespace Tweny2Editor {
         SDL_Rect solidButton{};
         int paletteColumns = 0;
         int visiblePaletteRows = 0;
+        int visibleLayerRows = 0;
+        int layerRowHeight = 22;
     };
 
     struct EditorViewState {
@@ -47,6 +59,8 @@ namespace Tweny2Editor {
         int tileCount = 0;
         int selectedTile = 0;
         int paletteRow = 0;
+        std::size_t activeLayer = 0;
+        std::size_t layerRow = 0;
         float zoom = 1.0f;
         float panX = 0.0f;
         float panY = 0.0f;
@@ -66,5 +80,6 @@ namespace Tweny2Editor {
     EditorLayout makeEditorLayout(int width, int height);
     int paletteTileAt(const EditorLayout& layout, const EditorViewState& state, SDL_Point position);
     void drawEditor(SDL_Renderer* renderer, SDL_Texture* tileset, const Tweny2::TilemapData& map,
-                    const EditorLayout& layout, const EditorViewState& state);
+                    const std::vector<Tweny2::TilemapLayer>& layers, const EditorLayout& layout,
+                    const EditorViewState& state);
 }

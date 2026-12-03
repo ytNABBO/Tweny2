@@ -12,7 +12,8 @@ namespace Tweny2Editor {
     class Playtest {
     public:
         bool start(const Tweny2::TilemapData& map, int tileSize, const std::vector<int>& solidTiles,
-                   SDL_Point preferredTile, SDL_Rect viewport, std::string& error);
+                   SDL_Point preferredTile, SDL_Rect viewport, std::string& error,
+                   const std::vector<Tweny2::TilemapLayer>& layers = {});
         void setViewport(SDL_Rect viewport);
         void step(float moveX, float moveY, float deltaTime);
 

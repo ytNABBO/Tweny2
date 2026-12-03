@@ -137,9 +137,9 @@ namespace {
                     preview.panX = m_playtest.panX();
                     preview.panY = m_playtest.panY();
                     preview.playtestBody = m_playtest.body();
-                    drawEditor(m_renderer.get(), texture, m_document.map(), m_layout, preview);
+                    drawEditor(m_renderer.get(), texture, m_document.map(), m_document.layers(), m_layout, preview);
                 } else {
-                    drawEditor(m_renderer.get(), texture, m_document.map(), m_layout, m_view);
+                    drawEditor(m_renderer.get(), texture, m_document.map(), m_document.layers(), m_layout, m_view);
                 }
                 m_dialog.draw(m_renderer.get(), m_layout.width, m_layout.height);
                 SDL_RenderPresent(m_renderer.get());
@@ -236,6 +236,8 @@ namespace {
             m_view.tileCount = tileCount;
             m_view.selectedTile = 1;
             m_view.paletteRow = 0;
+            m_view.layerRow = 0;
+            syncLayerList(true);
             m_view.solidTiles = m_document.settings().solidTiles;
             m_view.fileName = std::move(fileName);
             m_view.status = creating ? "New map. Save to write the CSV." : "Map opened.";
@@ -266,6 +268,7 @@ namespace {
             }
             m_layout = next;
             scrollPalette(0);
+            syncLayerList(true);
             if (m_view.hasDocument) {
                 clampPan();
             }
@@ -357,7 +360,7 @@ namespace {
             SDL_GetMouseState(&m_pointer.x, &m_pointer.y);
             std::string error;
             if (!m_playtest.start(m_document.map(), m_view.tileSize, m_view.solidTiles, tileAt(m_pointer),
-                                  m_layout.canvas, error)) {
+                                  m_layout.canvas, error, m_document.layers())) {
                 m_view.status = std::move(error);
                 return;
             }
@@ -394,9 +397,13 @@ namespace {
             m_playtest.step(moveX, moveY, static_cast<float>(elapsed));
         }
 
-        bool save() {
+        bool save(bool offerNativeSaveAs = false) {
             stopDrag();
             if (!m_view.hasDocument) {
+                return false;
+            }
+            if (offerNativeSaveAs && !m_document.nativeFormat() && !m_document.layers().empty()) {
+                startDialog(FileDialogMode::SaveAs);
                 return false;
             }
             std::string error;
@@ -412,14 +419,16 @@ namespace {
         void undo() {
             stopDrag();
             if (m_document.undo()) {
-                m_view.status = "Undid brush stroke.";
+                syncLayerList(true);
+                m_view.status = "Undid last edit.";
             }
         }
 
         void redo() {
             stopDrag();
             if (m_document.redo()) {
-                m_view.status = "Redid brush stroke.";
+                syncLayerList(true);
+                m_view.status = "Redid last edit.";
             }
         }
 
@@ -514,13 +523,14 @@ namespace {
                 }
                 mode = Tweny2::TilemapSaveMode::Replace;
             }
+            const bool exporting = !m_document.layers().empty() && !Tweny2::isTilemapAssetPath(path);
             std::string error;
             if (!m_document.saveAs(path, error, mode)) {
                 m_dialog.setError(error);
                 return;
             }
             m_view.fileName = m_document.path().filename().u8string();
-            m_view.status = "Map saved.";
+            m_view.status = exporting ? "Flattened CSV exported." : "Map saved.";
             m_dialog.close();
         }
 
@@ -571,6 +581,71 @@ namespace {
             }
         }
 
+        std::size_t lastLayerListRow() const {
+            const auto count = m_document.layers().size() + 1;
+            const auto visible = static_cast<std::size_t>(m_layout.visibleLayerRows);
+            return count > visible ? count - visible : 0;
+        }
+
+        void syncLayerList(bool revealActive) {
+            m_view.activeLayer = m_document.activeLayer();
+            m_view.layerRow = std::min(m_view.layerRow, lastLayerListRow());
+            if (revealActive && m_layout.visibleLayerRows > 0) {
+                // UI order starts at the topmost layer. Document order starts at the base.
+                const auto row = m_document.layers().size() - m_view.activeLayer;
+                const auto visible = static_cast<std::size_t>(m_layout.visibleLayerRows);
+                if (row < m_view.layerRow) {
+                    m_view.layerRow = row;
+                } else if (row - m_view.layerRow >= visible) {
+                    m_view.layerRow = row - visible + 1;
+                }
+            }
+        }
+
+        void scrollLayers(int steps) {
+            if (steps > 0) {
+                m_view.layerRow -= std::min(m_view.layerRow, static_cast<std::size_t>(steps));
+            } else {
+                m_view.layerRow += std::min(lastLayerListRow() - m_view.layerRow, static_cast<std::size_t>(-steps));
+            }
+        }
+
+        void addLayer() {
+            const auto& layers = m_document.layers();
+            std::string name;
+            auto number = layers.size() + 2;
+            do {
+                name = "Layer " + std::to_string(number++);
+            } while (std::any_of(layers.begin(), layers.end(), [&](const auto& layer) { return layer.name == name; }));
+            std::string error;
+            m_view.status = m_document.addLayer(name, error) ? "Added " + name + "." : std::move(error);
+        }
+
+        void layerClick(SDL_Point point) {
+            if (SDL_PointInRect(&point, &m_layout.addLayerButton)) {
+                addLayer();
+            } else if (SDL_PointInRect(&point, &m_layout.removeLayerButton)) {
+                if (m_document.removeActiveLayer()) {
+                    m_view.status = "Layer removed.";
+                }
+            } else if (SDL_PointInRect(&point, &m_layout.layerUpButton)) {
+                m_document.moveActiveLayer(1);
+            } else if (SDL_PointInRect(&point, &m_layout.layerDownButton)) {
+                m_document.moveActiveLayer(-1);
+            } else if (SDL_PointInRect(&point, &m_layout.layerCollisionButton)) {
+                if (m_document.toggleActiveLayerCollision()) {
+                    const auto& layer = m_document.layers()[m_document.activeLayer() - 1];
+                    m_view.status = layer.collidable ? "Layer collision enabled." : "Layer collision disabled.";
+                }
+            } else if (SDL_PointInRect(&point, &m_layout.layerList)) {
+                const auto row = m_view.layerRow + static_cast<std::size_t>((point.y - m_layout.layerList.y) / m_layout.layerRowHeight);
+                if (row <= m_document.layers().size()) {
+                    m_document.selectLayer(m_document.layers().size() - row);
+                }
+            }
+            syncLayerList(true);
+        }
+
         void buttonDown(const SDL_MouseButtonEvent& button) {
             m_pointer = {button.x, button.y};
             if (m_drag != Drag::None) {
@@ -598,12 +673,16 @@ namespace {
                 return;
             }
             if (button.button == SDL_BUTTON_LEFT) {
+                if (SDL_PointInRect(&m_pointer, &m_layout.layersPanel)) {
+                    layerClick(m_pointer);
+                    return;
+                }
                 if (SDL_PointInRect(&m_pointer, &m_layout.solidButton)) {
                     toggleSolid();
                     return;
                 }
                 if (SDL_PointInRect(&m_pointer, &m_layout.saveButton)) {
-                    save();
+                    save(true);
                     return;
                 }
                 if (SDL_PointInRect(&m_pointer, &m_layout.undoButton)) {
@@ -669,7 +748,9 @@ namespace {
                 return;
             }
             const int steps = std::clamp(wheel.y, -16, 16) * (wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
-            if (SDL_PointInRect(&m_pointer, &m_layout.palette)) {
+            if (SDL_PointInRect(&m_pointer, &m_layout.layersPanel)) {
+                scrollLayers(steps);
+            } else if (SDL_PointInRect(&m_pointer, &m_layout.palettePanel)) {
                 scrollPalette(steps);
             } else if (SDL_PointInRect(&m_pointer, &m_layout.canvas)) {
                 const float zoom = limitedZoom(m_view.zoom * std::pow(1.18f, static_cast<float>(steps)));
@@ -710,7 +791,7 @@ namespace {
                         if ((key.keysym.mod & KMOD_SHIFT) != 0) {
                             startDialog(FileDialogMode::SaveAs);
                         } else {
-                            save();
+                            save(true);
                         }
                     }
                     break;
