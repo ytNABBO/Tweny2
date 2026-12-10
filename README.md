@@ -51,6 +51,48 @@ setScene(std::move(scene));
 
 Subclass `Node2D` and override `onUpdate()` for behavior or `onDraw()` for custom rendering. Parents update and draw before their children, and siblings run in insertion order. A hidden node hides its descendants during rendering and they continue to update. Add or remove children between scene passes, for example in a `Scene2D::update()` override before calling the base method.
 
+## Save and preview a 2D scene
+
+Save the following as `player.tweny2scene` at the root of the Tweny2 checkout. The `Player` node positions the group. Its child displays the first 64 by 96 pixel frame of the sprite sheet, with the pivot at the center of the image.
+
+```text
+TWENY2_SCENE 1
+node -1 "Player" 160 120 0 1 1
+sprite 0 "Player image" 0 0 0 1 1 "assets/player_walk.png" 32 48 0 0 64 96
+```
+
+The first value after `node` or `sprite` is the parent index. Use `-1` for the scene root or the zero-based index of an earlier node record. Names are quoted and unique among siblings. The five values after the name are local X, local Y, clockwise rotation in degrees, uniform scale, and visibility (`1` or `0`). For a sprite, add a quoted texture path, the pivot X and Y in image pixels, and an optional X, Y, width, and height to crop an atlas region. Relative texture paths start at the scene file's directory. The format accepts blank lines and lines beginning with `#` after the header.
+
+Open the scene in the desktop preview. Pan with the arrow keys, press **Home** to reset the view, and press **R** to reload after editing the file. **Escape** closes the preview.
+
+```sh
+./build/Tweny2ScenePreview player.tweny2scene
+```
+
+In your game's scene setup, load an asset into `Scene2DAsset` and instantiate it with the game's asset manager and renderer. Each call creates an independent tree. Use `findChild()` to look up a named direct child. Keep the texture cache and renderer alive while the scene is in use.
+
+```cpp
+#include "assets/Scene2DAsset.h"
+
+Tweny2::Scene2DAsset asset;
+std::string error;
+if (!asset.load(scenePath, error)) {
+    std::cerr << error << '\n';
+    return false;
+}
+auto scene = asset.instantiate(m_assets, m_renderer.get(), error);
+if (!scene) {
+    std::cerr << error << '\n';
+    return false;
+}
+if (auto* player = scene->root().findChild("Player")) {
+    player->localTransform().position = {224.0f, 160.0f};
+}
+setScene(std::move(scene));
+```
+
+Use `Scene2DAsset::save()` to write edited asset data from C++. It stores textures relative to the destination file when possible.
+
 ## Edit a tilemap
 
 Build the Tweny2 checkout and launch `./build/Tweny2Editor`. Choose **New** or **Open** and enter the map path. For a new map or an existing CSV, supply the tileset image path and square tile size in pixels. You can type or paste paths, or drop files into the focused path field. **New** also takes the map width and height in tiles. **Save As** writes a copy. The editor asks before switching away from unsaved edits or replacing an existing file.

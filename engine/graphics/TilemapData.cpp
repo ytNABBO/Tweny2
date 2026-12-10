@@ -1,8 +1,7 @@
 #include "TilemapData.h"
+#include "assets/AssetFile.h"
 
-#include <cerrno>
 #include <charconv>
-#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <new>
@@ -11,8 +10,6 @@
 #include <utility>
 
 namespace {
-    constexpr int temporaryFileAttempts = 100;
-
     std::string_view trim(std::string_view text) {
         constexpr std::string_view whitespace = " \t\r\n\f\v";
         const auto first = text.find_first_not_of(whitespace);
@@ -53,29 +50,6 @@ namespace {
 
     std::string csvLocation(const std::filesystem::path& path, std::size_t lineNumber) {
         return "in '" + path.u8string() + "', line " + std::to_string(lineNumber);
-    }
-
-    std::FILE* createTemporaryFile(const std::filesystem::path& destination, std::filesystem::path& temporary) {
-        const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto suffix = ".tweny2-" + std::to_string(timestamp) + "-";
-        for (int attempt = 0; attempt < temporaryFileAttempts; ++attempt) {
-            temporary = destination.parent_path() / (suffix + std::to_string(attempt) + ".tmp");
-
-            // Exclusive creation avoids truncating another save's temporary file.
-#ifdef _WIN32
-            std::FILE* file = _wfopen(temporary.c_str(), L"wbx");
-#else
-            std::FILE* file = std::fopen(temporary.c_str(), "wbx");
-#endif
-            if (file || errno != EEXIST) {
-                return file;
-            }
-        }
-        return nullptr;
-    }
-
-    bool writeText(std::FILE* file, std::string_view text) {
-        return text.empty() || std::fwrite(text.data(), 1, text.size(), file) == text.size();
     }
 
     bool writeCsv(std::FILE* file, const Tweny2::TilemapData& map) {
@@ -239,72 +213,18 @@ namespace Tweny2 {
             error = "no map to save";
             return false;
         }
-        if (!validPath(path) || path.filename().empty()) {
-            error = "expected a map filename without null bytes";
-            return false;
-        }
-
-        std::filesystem::path temporary;
-        std::FILE* file = createTemporaryFile(path, temporary);
-        if (!file) {
-            error = "could not create a temporary file next to '" + path.u8string() + "'";
-            return false;
-        }
-        std::error_code fileError;
-#ifndef _WIN32
-        if (mode == TilemapSaveMode::Replace) {
-            const auto existing = std::filesystem::symlink_status(path, fileError);
-            if (fileError == std::errc::no_such_file_or_directory) {
-                fileError.clear();
-            } else if (!fileError && std::filesystem::is_regular_file(existing)) {
-                std::filesystem::permissions(temporary, existing.permissions() & std::filesystem::perms::all,
-                                             fileError);
+        const auto saveMode = mode == TilemapSaveMode::CreateNew ? AssetSaveMode::CreateNew : AssetSaveMode::Replace;
+        return writeAssetFile(path, error, saveMode, "map", [&](std::FILE* file) {
+            if (!writeAssetText(file, header) || !writeCsv(file, *this)) {
+                return false;
             }
-        }
-#endif
-        bool wroteMap = !fileError && writeText(file, header) && writeCsv(file, *this);
-        for (const auto& section : extraSections) {
-            if (!wroteMap) {
-                break;
+            for (const auto& section : extraSections) {
+                if (!writeAssetText(file, section.header) || !writeCsv(file, section.data)) {
+                    return false;
+                }
             }
-            wroteMap = writeText(file, section.header) && writeCsv(file, section.data);
-        }
-        wroteMap = wroteMap && writeText(file, trailer);
-        const bool closed = std::fclose(file) == 0;
-        const bool ready = wroteMap && closed;
-        if (ready) {
-            if (mode == TilemapSaveMode::CreateNew) {
-                // Creating the link commits the complete file only if the destination is absent.
-                std::filesystem::create_hard_link(temporary, path, fileError);
-            } else {
-                std::filesystem::rename(temporary, path, fileError);
-            }
-        }
-
-        if (!ready || fileError || mode == TilemapSaveMode::CreateNew) {
-            std::error_code cleanupError;
-            std::filesystem::remove(temporary, cleanupError);
-        }
-        if (!ready) {
-            error = fileError
-                ? "could not preserve permissions for '" + path.u8string() + "': " + fileError.message()
-                : "could not write map data for '" + path.u8string() + "'";
-            return false;
-        }
-        if (fileError) {
-            if (mode == TilemapSaveMode::CreateNew && fileError == std::errc::file_exists) {
-                error = "the destination already exists at '" + path.u8string() + "'";
-            } else if (mode == TilemapSaveMode::CreateNew) {
-                error = "could not create a new map at '" + path.u8string()
-                    + "' using a hard link: " + fileError.message();
-            } else {
-                error = "could not replace '" + path.u8string() + "': " + fileError.message();
-            }
-            return false;
-        }
-
-        error.clear();
-        return true;
+            return writeAssetText(file, trailer);
+        });
     }
 
     bool TilemapData::contains(int column, int row) const {

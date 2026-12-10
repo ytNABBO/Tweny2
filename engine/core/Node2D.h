@@ -3,6 +3,8 @@
 #include <SDL2/SDL.h>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -25,6 +27,13 @@ namespace Tweny2 {
         Node2D& operator=(const Node2D&) = delete;
         Node2D(Node2D&&) = delete;
         Node2D& operator=(Node2D&&) = delete;
+
+        void setName(std::string name) { m_name = std::move(name); }
+        const std::string& name() const { return m_name; }
+
+        // Find the first direct child with an exact name match.
+        Node2D* findChild(std::string_view name);
+        const Node2D* findChild(std::string_view name) const;
 
         Transform2D& localTransform() { return m_transform; }
         const Transform2D& localTransform() const { return m_transform; }
@@ -66,6 +75,7 @@ namespace Tweny2 {
         void drawSubtree(SDL_Renderer* renderer, const Transform2D& parentTransform) const;
 
         Node2D* m_parent = nullptr;
+        std::string m_name;
         Transform2D m_transform;
         bool m_visible = true;
         mutable bool m_traversing = false;

@@ -37,6 +37,17 @@ namespace Tweny2 {
         m_children.clear();
     }
 
+    Node2D* Node2D::findChild(std::string_view name) {
+        return const_cast<Node2D*>(std::as_const(*this).findChild(name));
+    }
+
+    const Node2D* Node2D::findChild(std::string_view name) const {
+        const auto found = std::find_if(m_children.begin(), m_children.end(), [&](const auto& child) {
+            return child->name() == name;
+        });
+        return found == m_children.end() ? nullptr : found->get();
+    }
+
     Transform2D Node2D::worldTransform() const {
         return m_parent ? compose(m_parent->worldTransform(), m_transform) : m_transform;
     }

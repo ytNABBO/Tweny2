@@ -25,7 +25,10 @@ add_library(Tweny2Engine STATIC
     engine/graphics/Camera.cpp
     engine/input/Input.cpp
     engine/physics/Collision.cpp
+    engine/assets/AssetFile.cpp
     engine/assets/AssetManager.cpp
+    engine/assets/Scene2DAsset.cpp
+    engine/assets/Scene2DInstance.cpp
 )
 add_library(Tweny2::Engine ALIAS Tweny2Engine)
 
@@ -52,7 +55,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(tweny2_top_level ON)
 endif()
 option(TWENY2_BUILD_DEMO "Build the Tweny2 example game" ${tweny2_top_level})
-option(TWENY2_BUILD_EDITOR "Build the Tweny2 tilemap editor" ${tweny2_top_level})
+option(TWENY2_BUILD_EDITOR "Build the Tweny2 tilemap editor and scene preview" ${tweny2_top_level})
 
 if(TWENY2_BUILD_DEMO)
     add_executable(Tweny2 game/main.cpp)
@@ -86,6 +89,9 @@ if(TWENY2_BUILD_EDITOR)
         tools/editor/Playtest.cpp
     )
     target_link_libraries(Tweny2Editor PRIVATE Tweny2::App)
+
+    add_executable(Tweny2ScenePreview tools/scene-preview/main.cpp)
+    target_link_libraries(Tweny2ScenePreview PRIVATE Tweny2::App)
 endif()
 
 if(tweny2_top_level)

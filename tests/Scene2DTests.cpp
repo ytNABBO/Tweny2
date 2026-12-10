@@ -1,17 +1,24 @@
 #define SDL_MAIN_HANDLED
+#include "assets/AssetManager.h"
+#include "assets/Scene2DAsset.h"
 #include "core/Scene2D.h"
 #include "graphics/Sprite2D.h"
 #include "graphics/Texture.h"
 
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
+    namespace fs = std::filesystem;
+
     void require(bool condition, const char* message) {
         if (!condition) {
             throw std::runtime_error(message);
@@ -155,6 +162,79 @@ namespace {
         require(pixelAt(renderer, 22, 31) == black, "Expected the previous sprite position to clear");
         texture.destroy();
     }
+
+    std::string readText(const fs::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    }
+
+    void testSceneAsset(SDL_Renderer* renderer) {
+        const fs::path folder = "scene files";
+        fs::create_directories(folder);
+        const auto source = folder / "authored scene.tweny2scene";
+        std::ofstream(source, std::ios::binary)
+            << "TWENY2_SCENE 1\r\n"
+            << "# Rotate and scale the group with its sprite.\r\n"
+            << "node -1 \"Player root\" 32 24 90 2 1\r\n"
+            << "sprite 0 \"Body \\\"main\\\"\" 3 4 0 1 1 \"../scene-sprite.bmp\" 1 2 4 0 4 4\r\n"
+            << "node -1 \"Hidden root\" 0 0 0 1 0\r\n"
+            << "node 2 \"Body \\\"main\\\"\" 0 0 0 1 1";
+
+        std::string error;
+        Tweny2::Scene2DAsset asset;
+        if (!asset.load(source, error)) {
+            throw std::runtime_error(error);
+        }
+        require(asset.nodes.size() == 4 && asset.nodes[1].sprite &&
+                asset.nodes[1].sprite->texturePath == fs::canonical("scene-sprite.bmp"),
+                "A scene must resolve its texture path from the scene directory");
+
+        const auto copy = folder / "saved scene.tweny2scene";
+        fs::remove(copy);
+        require(asset.save(copy, error, Tweny2::AssetSaveMode::CreateNew), "Expected to save a new scene asset");
+        const auto saved = readText(copy);
+        require(saved.find("\"../scene-sprite.bmp\"") != std::string::npos, "Expected a portable texture reference");
+        require(!asset.save(copy, error, Tweny2::AssetSaveMode::CreateNew) && readText(copy) == saved,
+                "Creating a new scene must preserve an existing destination");
+        require(asset.load(copy, error), "Expected to load the saved scene asset");
+
+        const auto malformed = folder / "unsupported parent.tweny2scene";
+        std::ofstream(malformed) << "TWENY2_SCENE 1\nnode 0 \"Bad parent\" 0 0 0 1 1\n";
+        require(!asset.load(malformed, error) && error.find("line 2") != std::string::npos && asset.nodes.size() == 4,
+                "A malformed load must report the record and preserve the scene asset");
+        auto invalid = asset;
+        invalid.nodes[2].name = "Player root";
+        require(!invalid.save(copy, error) && readText(copy) == saved, "Duplicate siblings must fail before replacing a scene");
+
+        Tweny2::AssetManager assets;
+        {
+            auto scene = asset.instantiate(assets, renderer, error);
+            auto another = asset.instantiate(assets, renderer, error);
+            require(scene && another, "Expected two independent instances of the scene asset");
+            const auto* parent = scene->root().findChild("Player root");
+            const auto* hidden = scene->root().findChild("Hidden root");
+            require(parent && hidden && !hidden->isVisible(), "Expected names and visibility from the scene asset");
+            const auto* child = parent->findChild("Body \"main\"");
+            require(child && at(child->worldTransform().position, 24, 30) && hidden->findChild("Body \"main\""),
+                    "Expected the sprite hierarchy and inherited transform from the saved scene");
+            another->root().findChild("Player root")->localTransform().position.x += 8;
+            require(at(child->worldTransform().position, 24, 30), "Editing a scene instance must preserve other instances");
+
+            invalid = asset;
+            invalid.nodes[1].sprite->region = SDL_Rect{6, 0, 4, 4};
+            require(!invalid.instantiate(assets, renderer, error), "Atlas regions must fit the loaded texture");
+            invalid.nodes[1].sprite->texturePath = folder / "missing texture.bmp";
+            require(!invalid.instantiate(assets, renderer, error), "Expected scene loading to reject a missing texture");
+
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            scene->setViewOffset({2, 3});
+            scene->render();
+            const std::array<Uint8, 4> green{0, 255, 0, 255};
+            require(pixelAt(renderer, 22, 31) == green, "Expected the scene asset's sprite to render at its saved transform");
+        }
+        assets.clear();
+    }
 }
 
 int main() {
@@ -174,6 +254,7 @@ int main() {
         testHierarchy(renderer.get());
         testMutation(renderer.get());
         testSprite(renderer.get());
+        testSceneAsset(renderer.get());
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;
