@@ -6,7 +6,7 @@
 #include <string_view>
 
 namespace Tweny2Editor {
-    enum class FileDialogMode { New, Open, SaveAs, RenameMarker };
+    enum class FileDialogMode { New, Open, SaveAs, RenameMarker, OpenScene, SaveSceneAs, SceneTransform, SceneSprite };
 
     struct FileDialogFields {
         std::string mapPath;
@@ -16,6 +16,14 @@ namespace Tweny2Editor {
         std::string mapWidth = "40";
         std::string mapHeight = "24";
         std::string markerName;
+        std::string sceneName;
+        std::string sceneX = "0";
+        std::string sceneY = "0";
+        std::string sceneRotation = "0";
+        std::string sceneScale = "1";
+        std::string spriteOriginX = "0";
+        std::string spriteOriginY = "0";
+        std::string spriteRegion;
     };
 
     class EditorDialog {

@@ -51,6 +51,16 @@ setScene(std::move(scene));
 
 Subclass `Node2D` and override `onUpdate()` for behavior or `onDraw()` for custom rendering. Parents update and draw before their children, and siblings run in insertion order. A hidden node hides its descendants during rendering and they continue to update. Add or remove children between scene passes, for example in a `Scene2D::update()` override before calling the base method.
 
+## Assemble a 2D scene in the editor
+
+Build the Tweny2 checkout and launch `./build/Tweny2SceneEditor`. Open an existing `.tweny2scene` with **Open** or by passing the filename at launch. Use `Tweny2SceneEditor.exe` on Windows.
+
+Select **Scene root** or the parent you want in the **Hierarchy**, then choose **+ Node** or **+ Sprite**. A node groups its children so they move, rotate, and scale together. For a sprite, choose an image path and optionally enter a pivot and an atlas region in the order X, Y, width, height. Relative image paths start at the current scene's directory, or the working directory for a new scene.
+
+Select a node and drag its teal handle in the canvas to move it. **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree. Middle-drag to pan and press **Home** to reset the view.
+
+Press **Ctrl+S** to save, **Ctrl+Shift+S** to save a copy, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. Use **Delete** or **-** in the hierarchy to remove the selected node and its descendants. The saved scene can be opened in the preview or instantiated by your game's code.
+
 ## Save and preview a 2D scene
 
 Save the following as `player.tweny2scene` at the root of the Tweny2 checkout. The `Player` node positions the group. Its child displays the first 64 by 96 pixel frame of the sprite sheet, with the pivot at the center of the image.

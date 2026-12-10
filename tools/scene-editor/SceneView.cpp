@@ -1,0 +1,306 @@
+#include "SceneView.h"
+#include "SceneDocument.h"
+#include "../editor/EditorView.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+#include <string>
+
+namespace Tweny2SceneEditor {
+    namespace {
+        constexpr int MARGIN = 16;
+        constexpr int GUTTER = 12;
+        constexpr int WORKSPACE_Y = 94;
+        constexpr int FOOTER_HEIGHT = 56;
+        constexpr int HIERARCHY_WIDTH = 232;
+        constexpr int INSPECTOR_WIDTH = 248;
+        constexpr int INSET = 12;
+        constexpr int HANDLE_RADIUS = 8;
+
+        constexpr SDL_Color PANEL{23, 33, 47, 255};
+        constexpr SDL_Color CONTROL{31, 44, 60, 255};
+        constexpr SDL_Color BORDER{51, 69, 89, 255};
+        constexpr SDL_Color TEXT{235, 243, 251, 255};
+        constexpr SDL_Color MUTED{154, 174, 195, 255};
+        constexpr SDL_Color ACCENT{119, 227, 207, 255};
+        constexpr SDL_Color SELECTION{35, 65, 69, 255};
+        constexpr SDL_Color SPRITE{255, 195, 121, 255};
+        constexpr SDL_Color WORKSPACE{13, 20, 29, 255};
+
+        using Tweny2Editor::Ui::drawButton;
+        using Tweny2Editor::Ui::drawText;
+        using Tweny2Editor::Ui::fill;
+        using Tweny2Editor::Ui::outline;
+
+        std::size_t buttonIndex(SceneAction action) {
+            return static_cast<std::size_t>(action);
+        }
+
+        const SDL_Rect& button(const SceneLayout& layout, SceneAction action) {
+            return layout.buttons[buttonIndex(action)];
+        }
+
+        void drawToolbar(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document) {
+            fill(renderer, {0, 0, layout.width, WORKSPACE_Y - 9}, PANEL);
+            drawText(renderer, "TWENY2", MARGIN, 17, 2, ACCENT, 72);
+            drawText(renderer, "SCENE EDITOR", 101, 17, 2, TEXT, 146);
+            fill(renderer, {259, 13, 1, 21}, BORDER);
+            auto title = document.path().empty() ? "Untitled scene" : document.path().filename().u8string();
+            if (document.dirty()) {
+                title += " *";
+            }
+            drawText(renderer, title, 275, 17, 2, document.dirty() ? SPRITE : MUTED, layout.width - 291);
+            drawButton(renderer, button(layout, SceneAction::New), "NEW", true);
+            drawButton(renderer, button(layout, SceneAction::Open), "OPEN", true);
+            drawButton(renderer, button(layout, SceneAction::Save), "SAVE", true, document.dirty());
+            drawButton(renderer, button(layout, SceneAction::SaveAs), "SAVE AS", true);
+            drawButton(renderer, button(layout, SceneAction::Undo), "UNDO", document.canUndo());
+            drawButton(renderer, button(layout, SceneAction::Redo), "REDO", document.canRedo());
+        }
+
+        void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
+                           const std::vector<SceneRow>& rows, std::size_t firstRow) {
+            const auto& panel = layout.hierarchy;
+            fill(renderer, panel, PANEL);
+            outline(renderer, panel, BORDER);
+            drawText(renderer, "HIERARCHY", panel.x + INSET, panel.y + 13, 2, TEXT, panel.w - 2 * INSET);
+            drawButton(renderer, button(layout, SceneAction::AddNode), "+ NODE", true);
+            drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", true);
+            drawButton(renderer, button(layout, SceneAction::Remove), "-", document.selected().has_value());
+
+            const bool rootSelected = !document.selected();
+            fill(renderer, layout.rootRow, rootSelected ? SELECTION : CONTROL);
+            outline(renderer, layout.rootRow, rootSelected ? ACCENT : BORDER);
+            const int rootX = layout.rootRow.x;
+            const int rootY = layout.rootRow.y;
+            outline(renderer, {rootX + 8, rootY + 8, 10, 10}, rootSelected ? ACCENT : MUTED);
+            fill(renderer, {rootX + 11, rootY + 11, 4, 4}, rootSelected ? ACCENT : MUTED);
+            drawText(renderer, "Scene root", rootX + 26, rootY + 6, 2,
+                     rootSelected ? ACCENT : TEXT, layout.rootRow.w - 34);
+
+            const auto start = std::min(firstRow, rows.size());
+            const auto shown = std::min(rows.size() - start, static_cast<std::size_t>(layout.visibleRows));
+            for (std::size_t offset = 0; offset < shown; ++offset) {
+                const auto& row = rows[start + offset];
+                const auto& node = document.asset().nodes[row.node];
+                const bool selected = document.selected() == row.node;
+                const SDL_Rect item{layout.rows.x, layout.rows.y + static_cast<int>(offset) * layout.rowHeight,
+                                    layout.rows.w, layout.rowHeight - 2};
+                fill(renderer, item, selected ? SELECTION : CONTROL);
+                if (selected) {
+                    fill(renderer, {item.x, item.y, 3, item.h}, ACCENT);
+                }
+                const int indentation = 11 * std::min(row.depth + 1, 9);
+                const int iconX = item.x + indentation;
+                const SDL_Color icon = !node.visible ? MUTED : node.sprite ? SPRITE : ACCENT;
+                fill(renderer, {iconX - 6, item.y + 10, 4, 1}, BORDER);
+                if (node.sprite) {
+                    fill(renderer, {iconX, item.y + 7, 7, 7}, icon);
+                } else {
+                    outline(renderer, {iconX, item.y + 7, 7, 7}, icon);
+                }
+                const int textX = iconX + 14;
+                drawText(renderer, node.name, textX, item.y + 4, 2,
+                         node.visible ? (selected ? ACCENT : TEXT) : MUTED, item.x + item.w - textX - 7);
+            }
+
+            if (layout.visibleRows > 0 && rows.size() > static_cast<std::size_t>(layout.visibleRows)) {
+                const SDL_Rect track{layout.rows.x + layout.rows.w + 4, layout.rows.y, 3, layout.rows.h};
+                const auto visible = static_cast<std::size_t>(layout.visibleRows);
+                const auto maximumOffset = rows.size() - visible;
+                const int thumbHeight = std::max(10, static_cast<int>(track.h * (static_cast<double>(visible) / rows.size())));
+                const double position = static_cast<double>(std::min(start, maximumOffset)) / maximumOffset;
+                const int thumbY = track.y + static_cast<int>(position * (track.h - thumbHeight));
+                fill(renderer, track, BORDER);
+                fill(renderer, {track.x, thumbY, track.w, thumbHeight}, MUTED);
+            }
+        }
+
+        std::string number(float value) {
+            std::ostringstream stream;
+            stream.imbue(std::locale::classic());
+            stream << std::setprecision(6) << value;
+            return stream.str();
+        }
+
+        std::string coordinates(SDL_FPoint point) {
+            return number(point.x) + ", " + number(point.y);
+        }
+
+        void drawProperty(SDL_Renderer* renderer, int x, int y, int width, std::string_view label,
+                          std::string_view value) {
+            drawText(renderer, label, x, y, 1, MUTED, width);
+            drawText(renderer, value, x, y + 13, 2, TEXT, width);
+        }
+
+        void drawInspector(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document) {
+            const auto& panel = layout.inspector;
+            fill(renderer, panel, PANEL);
+            outline(renderer, panel, BORDER);
+            const int x = panel.x + INSET;
+            const int width = panel.w - 2 * INSET;
+            drawText(renderer, "INSPECTOR", x, panel.y + 13, 2, TEXT, width);
+            fill(renderer, {x, panel.y + 35, width, 1}, BORDER);
+            const auto selected = document.selected();
+            if (!selected) {
+                drawText(renderer, "Select a node", x, panel.y + 53, 2, MUTED, width);
+                return;
+            }
+
+            const auto& node = document.asset().nodes[*selected];
+            const auto& transform = node.transform;
+            drawText(renderer, node.sprite ? "SPRITE" : "NODE", x, panel.y + 47, 1,
+                     node.sprite ? SPRITE : ACCENT, width);
+            drawText(renderer, node.name, x, panel.y + 63, 2, TEXT, width);
+            drawButton(renderer, button(layout, SceneAction::Transform), "EDIT TRANSFORM", true);
+
+            drawProperty(renderer, x, panel.y + 146, width, "LOCAL POSITION X, Y", coordinates(transform.position));
+            drawProperty(renderer, x, panel.y + 184, width / 2, "ROTATION (DEG)", number(transform.rotation));
+            drawProperty(renderer, x + width / 2, panel.y + 184, width / 2, "SCALE", number(transform.scale));
+
+            drawText(renderer, node.visible ? "Visible" : "Hidden", x, panel.y + 235, 2, TEXT, width - 94);
+            drawButton(renderer, button(layout, SceneAction::ToggleVisible), node.visible ? "HIDE" : "SHOW", true);
+            if (!node.sprite) {
+                return;
+            }
+
+            fill(renderer, {x, panel.y + 271, width, 1}, BORDER);
+            drawButton(renderer, button(layout, SceneAction::Sprite), "EDIT SPRITE", true);
+            const auto& sprite = *node.sprite;
+            drawProperty(renderer, x, panel.y + 330, width, "TEXTURE", sprite.texturePath.filename().u8string());
+            drawProperty(renderer, x, panel.y + 368, width, "PIVOT X, Y", coordinates(sprite.origin));
+            const auto region = sprite.region;
+            const auto regionText = region ? std::to_string(region->x) + ", " + std::to_string(region->y) + " / " +
+                                            std::to_string(region->w) + " x " + std::to_string(region->h) : "Full image";
+            drawProperty(renderer, x, panel.y + 406, width, "REGION", regionText);
+        }
+
+        void drawCanvasHandle(SDL_Renderer* renderer, const SDL_Rect& canvas, SDL_FPoint anchor) {
+            if (!std::isfinite(anchor.x) || !std::isfinite(anchor.y) ||
+                anchor.x < canvas.x || anchor.x >= canvas.x + canvas.w ||
+                anchor.y < canvas.y || anchor.y >= canvas.y + canvas.h) {
+                return;
+            }
+            const int x = static_cast<int>(std::lround(anchor.x));
+            const int y = static_cast<int>(std::lround(anchor.y));
+            SDL_Rect inset{canvas.x + 1, canvas.y + 1, std::max(0, canvas.w - 2), std::max(0, canvas.h - 2)};
+            SDL_RenderSetClipRect(renderer, &inset);
+            const SDL_Rect handle{x - HANDLE_RADIUS, y - HANDLE_RADIUS, 2 * HANDLE_RADIUS + 1, 2 * HANDLE_RADIUS + 1};
+            fill(renderer, handle, WORKSPACE);
+            outline(renderer, handle, ACCENT);
+            fill(renderer, {x - 4, y, 9, 1}, ACCENT);
+            fill(renderer, {x, y - 4, 1, 9}, ACCENT);
+            SDL_RenderSetClipRect(renderer, nullptr);
+        }
+
+        void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status) {
+            const int y = layout.height - FOOTER_HEIGHT + 10;
+            fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
+            fill(renderer, {0, y, layout.width, 1}, BORDER);
+            drawText(renderer, status, MARGIN, y + 7, 2, TEXT, layout.width - 2 * MARGIN);
+            drawText(renderer, "Drag the handle to move   Middle drag to pan   Ctrl+S to save", MARGIN, y + 28, 2,
+                     MUTED, layout.width - 2 * MARGIN);
+        }
+    }
+
+    SceneLayout makeSceneLayout(int width, int height) {
+        SceneLayout layout;
+        layout.width = width;
+        layout.height = height;
+        const int right = width - MARGIN - INSPECTOR_WIDTH;
+        const int workspaceHeight = std::max(0, height - WORKSPACE_Y - FOOTER_HEIGHT);
+        const int left = MARGIN + HIERARCHY_WIDTH + GUTTER;
+        layout.hierarchy = {MARGIN, WORKSPACE_Y, HIERARCHY_WIDTH, workspaceHeight};
+        layout.canvas = {left, WORKSPACE_Y, std::max(0, right - GUTTER - left), workspaceHeight};
+        layout.inspector = {right, WORKSPACE_Y, INSPECTOR_WIDTH, workspaceHeight};
+        const int hierarchyStart = MARGIN + INSET;
+        layout.rootRow = {hierarchyStart, WORKSPACE_Y + 72, HIERARCHY_WIDTH - 2 * INSET, 26};
+        const int rowsTop = WORKSPACE_Y + 104;
+        layout.visibleRows = std::max(0, WORKSPACE_Y + workspaceHeight - INSET - rowsTop) / layout.rowHeight;
+        layout.rows = {hierarchyStart, rowsTop, layout.rootRow.w, layout.visibleRows * layout.rowHeight};
+
+        int x = MARGIN;
+        const auto placeToolbar = [&](SceneAction action, int buttonWidth, int gap = 8) {
+            layout.buttons[buttonIndex(action)] = {x, 48, buttonWidth, 31};
+            x += buttonWidth + gap;
+        };
+        placeToolbar(SceneAction::New, 58);
+        placeToolbar(SceneAction::Open, 67);
+        placeToolbar(SceneAction::Save, 67);
+        placeToolbar(SceneAction::SaveAs, 96, 16);
+        placeToolbar(SceneAction::Undo, 66);
+        placeToolbar(SceneAction::Redo, 66);
+
+        const int actionsY = WORKSPACE_Y + 34;
+        layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, 28};
+        layout.buttons[buttonIndex(SceneAction::AddSprite)] = {hierarchyStart + 84, actionsY, 96, 28};
+        layout.buttons[buttonIndex(SceneAction::Remove)] = {hierarchyStart + 186, actionsY, 22, 28};
+
+        const int inspectorX = layout.inspector.x + INSET;
+        const int inspectorWidth = INSPECTOR_WIDTH - 2 * INSET;
+        layout.buttons[buttonIndex(SceneAction::Transform)] = {inspectorX, WORKSPACE_Y + 98, inspectorWidth, 30};
+        layout.buttons[buttonIndex(SceneAction::ToggleVisible)] = {inspectorX + inspectorWidth - 80,
+                                                                  WORKSPACE_Y + 227, 80, 30};
+        layout.buttons[buttonIndex(SceneAction::Sprite)] = {inspectorX, WORKSPACE_Y + 286, inspectorWidth, 30};
+        return layout;
+    }
+
+    std::optional<SceneAction> sceneActionAt(SDL_Point point, const SceneLayout& layout) {
+        for (std::size_t index = 0; index < layout.buttons.size(); ++index) {
+            if (SDL_PointInRect(&point, &layout.buttons[index])) {
+                return static_cast<SceneAction>(index);
+            }
+        }
+        return std::nullopt;
+    }
+
+    std::vector<SceneRow> sceneRows(const Tweny2::Scene2DAsset& asset) {
+        const auto count = asset.nodes.size();
+        std::vector<std::size_t> firstChild(count + 1, count);
+        std::vector<std::size_t> nextSibling(count, count);
+        // Link siblings in insertion order without reordering the serialized node indices.
+        for (std::size_t remaining = count; remaining > 0; --remaining) {
+            const auto index = remaining - 1;
+            const auto parent = asset.nodes[index].parent;
+            const auto parentIndex = parent < 0 || static_cast<std::size_t>(parent) >= index
+                ? count : static_cast<std::size_t>(parent);
+            nextSibling[index] = firstChild[parentIndex];
+            firstChild[parentIndex] = index;
+        }
+
+        std::vector<SceneRow> rows;
+        rows.reserve(count);
+        std::vector<SceneRow> pending;
+        if (count != 0) {
+            pending.push_back({firstChild[count], 0});
+        }
+        while (!pending.empty()) {
+            const auto row = pending.back();
+            pending.pop_back();
+            rows.push_back(row);
+            if (nextSibling[row.node] != count) {
+                pending.push_back({nextSibling[row.node], row.depth});
+            }
+            if (firstChild[row.node] != count) {
+                pending.push_back({firstChild[row.node], row.depth + 1});
+            }
+        }
+        return rows;
+    }
+
+    void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
+                         const std::vector<SceneRow>& rows, std::size_t firstRow,
+                         std::optional<SDL_FPoint> anchor, std::string_view status) {
+        drawToolbar(renderer, layout, document);
+        drawHierarchy(renderer, layout, document, rows, firstRow);
+        drawInspector(renderer, layout, document);
+        outline(renderer, layout.canvas, BORDER);
+        if (anchor) {
+            drawCanvasHandle(renderer, layout.canvas, *anchor);
+        }
+        drawFooter(renderer, layout, status);
+    }
+}

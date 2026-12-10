@@ -1,0 +1,655 @@
+#include "SceneDocument.h"
+#include "SceneView.h"
+#include "../editor/EditorDialog.h"
+#include "../editor/EditorView.h"
+#include "assets/AssetManager.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+    namespace fs = std::filesystem;
+    using namespace Tweny2SceneEditor;
+    using Tweny2Editor::EditorDialog;
+    using Tweny2Editor::FileDialogFields;
+    using Tweny2Editor::FileDialogMode;
+
+    constexpr SDL_FPoint INITIAL_VIEW{-32.0f, -32.0f};
+
+    std::string numberText(float number) {
+        std::ostringstream text;
+        text.imbue(std::locale::classic());
+        text << std::setprecision(std::numeric_limits<float>::max_digits10) << number;
+        return text.str();
+    }
+
+    bool readNumber(const std::string& text, float& value) {
+        std::istringstream input(text);
+        input.imbue(std::locale::classic());
+        return (input >> value) && std::isfinite(value) && (input >> std::ws).eof();
+    }
+
+    bool readRegion(const std::string& text, std::optional<SDL_Rect>& value) {
+        std::istringstream input(text);
+        input.imbue(std::locale::classic());
+        if ((input >> std::ws).eof()) {
+            value.reset();
+            return true;
+        }
+        SDL_Rect region;
+        if (!(input >> region.x >> region.y >> region.w >> region.h) || !(input >> std::ws).eof()) {
+            return false;
+        }
+        value = region;
+        return true;
+    }
+
+    class SceneEditor {
+    public:
+        ~SceneEditor() {
+            m_dialog.close();
+            clearPreview();
+        }
+
+        bool initialize() {
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+            m_window.reset(SDL_CreateWindow("Tweny2 Scene Editor", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                           1200, 760, SDL_WINDOW_RESIZABLE));
+            if (!m_window) {
+                return false;
+            }
+            SDL_SetWindowMinimumSize(m_window.get(), 920, 600);
+            m_renderer.reset(SDL_CreateRenderer(m_window.get(), -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC));
+            if (!m_renderer) {
+                m_renderer.reset(SDL_CreateRenderer(m_window.get(), -1, SDL_RENDERER_SOFTWARE));
+            }
+            if (!m_renderer) {
+                return false;
+            }
+            SDL_SetRenderDrawBlendMode(m_renderer.get(), SDL_BLENDMODE_BLEND);
+            updateLayout();
+            return true;
+        }
+
+        bool open(const fs::path& path) {
+            std::string error;
+            if (!m_document.open(path, error)) {
+                m_status = std::move(error);
+                return false;
+            }
+            clearPreview();
+            m_viewOffset = INITIAL_VIEW;
+            m_firstRow = 0;
+            refresh("Scene opened.");
+            return true;
+        }
+
+        const std::string& status() const { return m_status; }
+
+        void run() {
+            while (m_running) {
+                render();
+                SDL_Event event;
+                if (SDL_WaitEventTimeout(&event, 16)) {
+                    do {
+                        handleEvent(event);
+                    } while (m_running && SDL_PollEvent(&event));
+                }
+            }
+        }
+
+    private:
+        struct Drag {
+            Tweny2::Node2D* node;
+            SDL_Point start;
+            SDL_FPoint initial;
+            Tweny2::Transform2D parentInverse;
+        };
+
+        void updateLayout() {
+            int width = 0;
+            int height = 0;
+            SDL_GetWindowSize(m_window.get(), &width, &height);
+            m_layout = makeSceneLayout(width, height);
+            revealSelection();
+        }
+
+        std::size_t lastRowOffset() const {
+            const auto visible = static_cast<std::size_t>(m_layout.visibleRows);
+            return m_rows.size() > visible ? m_rows.size() - visible : 0;
+        }
+
+        void revealSelection() {
+            m_firstRow = std::min(m_firstRow, lastRowOffset());
+            const auto selection = m_document.selected();
+            if (!selection || m_layout.visibleRows == 0) {
+                return;
+            }
+            const auto row = std::find_if(m_rows.begin(), m_rows.end(), [&](const SceneRow& item) {
+                return item.node == *selection;
+            });
+            if (row != m_rows.end()) {
+                const auto index = static_cast<std::size_t>(row - m_rows.begin());
+                const auto visible = static_cast<std::size_t>(m_layout.visibleRows);
+                if (index < m_firstRow) {
+                    m_firstRow = index;
+                } else if (index >= m_firstRow + visible) {
+                    m_firstRow = index - visible + 1;
+                }
+            }
+        }
+
+        void refresh(std::string status) {
+            m_status = std::move(status);
+            m_rows = sceneRows(m_document.asset());
+            revealSelection();
+            std::string error;
+            m_preview = m_document.asset().instantiate(m_assets, m_renderer.get(), error);
+            if (!m_preview) {
+                m_status = "Preview unavailable. " + error;
+                auto layoutOnly = m_document.asset();
+                for (auto& node : layoutOnly.nodes) {
+                    node.sprite.reset();
+                }
+                m_preview = layoutOnly.instantiate(m_assets, m_renderer.get(), error);
+            }
+        }
+
+        void clearPreview() {
+            m_preview.reset();
+            m_assets.clear();
+        }
+
+        Tweny2::Node2D* previewSelection() const {
+            const auto selection = m_document.selected();
+            if (!m_preview || !selection) {
+                return nullptr;
+            }
+            const auto& nodes = m_document.asset().nodes;
+            std::vector<std::size_t> path;
+            for (auto index = *selection;;) {
+                path.push_back(index);
+                const int parent = nodes[index].parent;
+                if (parent < 0) {
+                    break;
+                }
+                index = static_cast<std::size_t>(parent);
+            }
+            auto* node = &m_preview->root();
+            for (auto it = path.rbegin(); it != path.rend() && node; ++it) {
+                node = node->findChild(nodes[*it].name);
+            }
+            return node;
+        }
+
+        SDL_FPoint screenPosition(const Tweny2::Node2D& node) const {
+            const auto pos = node.worldTransform().position;
+            return {pos.x - m_viewOffset.x + m_layout.canvas.x, pos.y - m_viewOffset.y + m_layout.canvas.y};
+        }
+
+        std::optional<SDL_FPoint> anchor() const {
+            if (const auto* node = previewSelection()) {
+                const auto pos = screenPosition(*node);
+                if (std::isfinite(pos.x) && std::isfinite(pos.y)) {
+                    return pos;
+                }
+            }
+            return std::nullopt;
+        }
+
+        void render() const {
+            auto* renderer = m_renderer.get();
+            SDL_SetRenderDrawColor(renderer, 17, 24, 33, 255);
+            SDL_RenderClear(renderer);
+            SDL_RenderSetViewport(renderer, &m_layout.canvas);
+            SDL_SetRenderDrawColor(renderer, 25, 34, 46, 255);
+            SDL_RenderFillRect(renderer, nullptr);
+            if (m_preview) {
+                m_preview->setViewOffset(m_viewOffset);
+                m_preview->render();
+            }
+            SDL_RenderSetViewport(renderer, nullptr);
+            drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow, anchor(), m_status);
+            m_dialog.draw(renderer, m_layout.width, m_layout.height);
+            SDL_RenderPresent(renderer);
+        }
+
+        bool confirm(const char* title, const std::string& message, const char* action) const {
+            const SDL_MessageBoxButtonData buttons[] = {
+                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Cancel"},
+                {0, 1, action},
+            };
+            const SDL_MessageBoxData prompt{SDL_MESSAGEBOX_WARNING, m_window.get(), title, message.c_str(),
+                                             2, buttons, nullptr};
+            int answer = 0;
+            return SDL_ShowMessageBox(&prompt, &answer) == 0 && answer == 1;
+        }
+
+        bool canLeave() const {
+            return !m_document.dirty() || confirm("Unsaved scene", "Discard the unsaved changes to this scene?", "Discard");
+        }
+
+        void openSaveAs() {
+            FileDialogFields fields;
+            const auto& path = m_document.path();
+            fields.mapPath = path.empty() ? "scene.tweny2scene" : path.u8string();
+            m_dialog.open(FileDialogMode::SaveSceneAs, fields);
+        }
+
+        void saveScene() {
+            if (m_document.path().empty()) {
+                openSaveAs();
+                return;
+            }
+            std::string error;
+            m_status = m_document.save(m_document.path(), Tweny2::AssetSaveMode::Replace, error) ?
+                       "Scene saved." : std::move(error);
+        }
+
+        void saveAs(fs::path path) {
+            if (path.empty()) {
+                m_dialog.setError("Enter a scene filename.");
+                return;
+            }
+            if (!path.has_extension()) {
+                path += ".tweny2scene";
+            }
+            const auto destination = fs::symlink_status(path);
+            auto mode = Tweny2::AssetSaveMode::CreateNew;
+            if (fs::exists(destination)) {
+                if (!confirm("Replace scene", "Replace '" + path.u8string() + "'?", "Replace")) {
+                    return;
+                }
+                mode = Tweny2::AssetSaveMode::Replace;
+            }
+            std::string error;
+            if (m_document.save(path, mode, error)) {
+                m_status = "Scene saved.";
+                m_dialog.close();
+            } else {
+                m_dialog.setError(std::move(error));
+            }
+        }
+
+        const Tweny2::Scene2DNodeData* selection() const {
+            const auto index = m_document.selected();
+            return index ? &m_document.asset().nodes[*index] : nullptr;
+        }
+
+        void openTransform() {
+            const auto* node = selection();
+            if (!node) {
+                return;
+            }
+            FileDialogFields fields;
+            fields.sceneName = node->name;
+            fields.sceneX = numberText(node->transform.position.x);
+            fields.sceneY = numberText(node->transform.position.y);
+            fields.sceneRotation = numberText(node->transform.rotation);
+            fields.sceneScale = numberText(node->transform.scale);
+            m_dialog.open(FileDialogMode::SceneTransform, fields);
+        }
+
+        void openSprite(bool adding) {
+            FileDialogFields fields;
+            if (!adding) {
+                const auto* node = selection();
+                if (!node || !node->sprite) {
+                    return;
+                }
+                const auto& sprite = *node->sprite;
+                fields.tilesetPath = sprite.texturePath.u8string();
+                fields.spriteOriginX = numberText(sprite.origin.x);
+                fields.spriteOriginY = numberText(sprite.origin.y);
+                if (sprite.region) {
+                    const auto& region = *sprite.region;
+                    fields.spriteRegion = std::to_string(region.x) + " " + std::to_string(region.y) + " " +
+                                          std::to_string(region.w) + " " + std::to_string(region.h);
+                }
+            }
+            m_addingSprite = adding;
+            m_dialog.open(FileDialogMode::SceneSprite, fields);
+        }
+
+        void submitTransform(const FileDialogFields& fields) {
+            auto node = *selection();
+            node.name = fields.sceneName;
+            auto& transform = node.transform;
+            if (!readNumber(fields.sceneX, transform.position.x) || !readNumber(fields.sceneY, transform.position.y) ||
+                !readNumber(fields.sceneRotation, transform.rotation) || !readNumber(fields.sceneScale, transform.scale)) {
+                m_dialog.setError("Enter finite numbers for position, rotation, and scale.");
+                return;
+            }
+            std::string error;
+            if (m_document.editSelected(std::move(node), error)) {
+                m_dialog.close();
+                refresh("Transform updated.");
+            } else {
+                m_dialog.setError(std::move(error));
+            }
+        }
+
+        void submitSprite(const FileDialogFields& fields) {
+            Tweny2::Scene2DSpriteData sprite;
+            if (fields.tilesetPath.empty() || !readNumber(fields.spriteOriginX, sprite.origin.x) ||
+                !readNumber(fields.spriteOriginY, sprite.origin.y) || !readRegion(fields.spriteRegion, sprite.region)) {
+                m_dialog.setError("Enter a texture path, numeric origin, and four atlas integers or a blank region.");
+                return;
+            }
+            const auto base = m_document.path().empty() ? fs::current_path() : m_document.path().parent_path();
+            sprite.texturePath = fs::weakly_canonical(base / fs::u8path(fields.tilesetPath));
+            std::string error;
+            if (m_addingSprite) {
+                if (!m_document.addNode(std::move(sprite), error)) {
+                    m_dialog.setError(std::move(error));
+                    return;
+                }
+            } else {
+                auto node = *selection();
+                node.sprite = std::move(sprite);
+                if (!m_document.editSelected(std::move(node), error)) {
+                    m_dialog.setError(std::move(error));
+                    return;
+                }
+            }
+            m_dialog.close();
+            refresh(m_addingSprite ? "Sprite added." : "Sprite updated.");
+        }
+
+        void submitDialog() {
+            const auto& fields = m_dialog.fields();
+            switch (m_dialog.mode()) {
+                case FileDialogMode::OpenScene:
+                    if (canLeave()) {
+                        if (open(fs::u8path(fields.mapPath))) {
+                            m_dialog.close();
+                        } else {
+                            m_dialog.setError(m_status);
+                        }
+                    }
+                    break;
+                case FileDialogMode::SaveSceneAs: saveAs(fs::u8path(fields.mapPath)); break;
+                case FileDialogMode::SceneTransform: submitTransform(fields); break;
+                case FileDialogMode::SceneSprite: submitSprite(fields); break;
+                default: break;
+            }
+        }
+
+        void action(SceneAction action) {
+            finishDrag(false);
+            switch (action) {
+                case SceneAction::New:
+                    if (canLeave()) {
+                        m_document.newScene();
+                        clearPreview();
+                        m_viewOffset = INITIAL_VIEW;
+                        refresh("New scene.");
+                    }
+                    break;
+                case SceneAction::Open: m_dialog.open(FileDialogMode::OpenScene); break;
+                case SceneAction::Save: saveScene(); break;
+                case SceneAction::SaveAs: openSaveAs(); break;
+                case SceneAction::Undo: if (m_document.undo()) { refresh("Undid last edit."); } break;
+                case SceneAction::Redo: if (m_document.redo()) { refresh("Redid last edit."); } break;
+                case SceneAction::AddNode: {
+                    std::string error;
+                    if (m_document.addNode(std::nullopt, error)) {
+                        refresh("Node added.");
+                    } else {
+                        m_status = std::move(error);
+                    }
+                    break;
+                }
+                case SceneAction::AddSprite: openSprite(true); break;
+                case SceneAction::Remove: if (m_document.removeSelected()) { refresh("Node removed."); } break;
+                case SceneAction::Transform: openTransform(); break;
+                case SceneAction::Sprite: openSprite(false); break;
+                case SceneAction::ToggleVisible:
+                    if (const auto* selected = selection()) {
+                        auto node = *selected;
+                        node.visible = !node.visible;
+                        std::string error;
+                        if (m_document.editSelected(std::move(node), error)) {
+                            refresh("Visibility changed.");
+                        } else {
+                            m_status = std::move(error);
+                        }
+                    }
+                    break;
+                case SceneAction::Count: break;
+            }
+        }
+
+        void startDrag(SDL_Point point) {
+            auto* node = previewSelection();
+            if (!node) {
+                return;
+            }
+            const auto pos = screenPosition(*node);
+            if (!(std::abs(point.x - pos.x) <= 10 && std::abs(point.y - pos.y) <= 10)) {
+                return;
+            }
+            const auto parent = node->parent()->worldTransform();
+            if (parent.scale == 0.0f || !std::isfinite(parent.scale) || !std::isfinite(parent.rotation)) {
+                m_status = "Change the parent's transform before dragging this node.";
+                return;
+            }
+            const float inverseScale = 1.0f / parent.scale;
+            if (!std::isfinite(inverseScale)) {
+                m_status = "The parent's scale is too small to drag this node.";
+                return;
+            }
+            m_drag = Drag{node, point, node->localTransform().position, {{0, 0}, -parent.rotation, inverseScale}};
+        }
+
+        void moveDrag(const SDL_MouseMotionEvent& motion) {
+            if (m_panning) {
+                m_viewOffset.x -= motion.xrel;
+                m_viewOffset.y -= motion.yrel;
+            } else if (m_drag) {
+                const auto& drag = *m_drag;
+                const auto delta = drag.parentInverse.transformPoint({static_cast<float>(motion.x - drag.start.x),
+                                                                      static_cast<float>(motion.y - drag.start.y)});
+                const SDL_FPoint position{drag.initial.x + delta.x, drag.initial.y + delta.y};
+                if (std::isfinite(position.x) && std::isfinite(position.y)) {
+                    drag.node->localTransform().position = position;
+                }
+            }
+        }
+
+        void finishDrag(bool commit) {
+            m_panning = false;
+            if (!m_drag) {
+                return;
+            }
+            const auto drag = *m_drag;
+            m_drag.reset();
+            const auto position = drag.node->localTransform().position;
+            if (commit && (position.x != drag.initial.x || position.y != drag.initial.y)) {
+                auto node = *selection();
+                node.transform.position = position;
+                std::string error;
+                if (m_document.editSelected(std::move(node), error)) {
+                    refresh("Node moved.");
+                    return;
+                }
+                m_status = std::move(error);
+            }
+            drag.node->localTransform().position = drag.initial;
+        }
+
+        void mouseDown(const SDL_MouseButtonEvent& button) {
+            const SDL_Point point{button.x, button.y};
+            if (button.button == SDL_BUTTON_MIDDLE && SDL_PointInRect(&point, &m_layout.canvas)) {
+                finishDrag(false);
+                m_panning = true;
+                return;
+            }
+            if (button.button != SDL_BUTTON_LEFT) {
+                return;
+            }
+            if (const auto item = sceneActionAt(point, m_layout)) {
+                action(*item);
+            } else if (SDL_PointInRect(&point, &m_layout.rootRow)) {
+                m_document.select(std::nullopt);
+            } else if (SDL_PointInRect(&point, &m_layout.rows)) {
+                const auto row = m_firstRow + static_cast<std::size_t>((point.y - m_layout.rows.y) / m_layout.rowHeight);
+                if (row < m_rows.size()) {
+                    m_document.select(m_rows[row].node);
+                }
+            } else if (SDL_PointInRect(&point, &m_layout.canvas)) {
+                startDrag(point);
+            }
+        }
+
+        void scrollList(const SDL_MouseWheelEvent& wheel) {
+            SDL_Point pointer;
+            SDL_GetMouseState(&pointer.x, &pointer.y);
+            if (SDL_PointInRect(&pointer, &m_layout.hierarchy)) {
+                const int amount = std::clamp(wheel.y, -16, 16) * (wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
+                if (amount > 0) {
+                    m_firstRow -= std::min(m_firstRow, static_cast<std::size_t>(amount));
+                } else {
+                    m_firstRow += std::min(lastRowOffset() - m_firstRow, static_cast<std::size_t>(-amount));
+                }
+            }
+        }
+
+        void keyDown(const SDL_KeyboardEvent& key) {
+            const auto code = key.keysym.sym;
+            const bool shortcut = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
+            const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
+            if (key.repeat == 0 && shortcut) {
+                switch (code) {
+                    case SDLK_n: action(SceneAction::New); break;
+                    case SDLK_o: action(SceneAction::Open); break;
+                    case SDLK_s: action(shift ? SceneAction::SaveAs : SceneAction::Save); break;
+                    case SDLK_z: action(shift ? SceneAction::Redo : SceneAction::Undo); break;
+                    case SDLK_y: action(SceneAction::Redo); break;
+                    default: break;
+                }
+            } else if (!shortcut && key.repeat == 0) {
+                switch (code) {
+                    case SDLK_DELETE: action(SceneAction::Remove); break;
+                    case SDLK_HOME: finishDrag(false); m_viewOffset = INITIAL_VIEW; break;
+                    case SDLK_ESCAPE: if (m_drag || m_panning) { finishDrag(false); } else { requestClose(); } break;
+                    default: break;
+                }
+            }
+        }
+
+        void requestClose() {
+            finishDrag(false);
+            if (canLeave()) {
+                m_running = false;
+            }
+        }
+
+        void handleEvent(const SDL_Event& event) {
+            std::unique_ptr<char, decltype(&SDL_free)> dropped(event.type == SDL_DROPFILE ? event.drop.file : nullptr, SDL_free);
+            if (event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE)) {
+                requestClose();
+                return;
+            }
+            if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                updateLayout();
+            }
+            if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                finishDrag(false);
+            }
+            try {
+                if (m_dialog.active()) {
+                    const auto result = m_dialog.handleEvent(event, m_layout.width, m_layout.height);
+                    if (result == EditorDialog::Result::Submit) {
+                        submitDialog();
+                    } else if (result == EditorDialog::Result::Cancel) {
+                        m_dialog.close();
+                    }
+                    return;
+                }
+                switch (event.type) {
+                    case SDL_KEYDOWN: keyDown(event.key); break;
+                    case SDL_MOUSEBUTTONDOWN: mouseDown(event.button); break;
+                    case SDL_MOUSEBUTTONUP:
+                        if (event.button.button == SDL_BUTTON_LEFT) { finishDrag(true); }
+                        if (event.button.button == SDL_BUTTON_MIDDLE) { m_panning = false; }
+                        break;
+                    case SDL_MOUSEMOTION: moveDrag(event.motion); break;
+                    case SDL_MOUSEWHEEL: scrollList(event.wheel); break;
+                    case SDL_DROPFILE:
+                        finishDrag(false);
+                        if (dropped && canLeave()) { open(fs::u8path(dropped.get())); }
+                        break;
+                    default: break;
+                }
+            } catch (const fs::filesystem_error& error) {
+                if (m_dialog.active()) {
+                    m_dialog.setError(error.what());
+                } else {
+                    m_status = error.what();
+                }
+            }
+        }
+
+        std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> m_window{nullptr, SDL_DestroyWindow};
+        std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> m_renderer{nullptr, SDL_DestroyRenderer};
+        Tweny2::AssetManager m_assets;
+        std::unique_ptr<Tweny2::Scene2D> m_preview;
+        SceneDocument m_document;
+        EditorDialog m_dialog;
+        SceneLayout m_layout{};
+        std::vector<SceneRow> m_rows;
+        std::size_t m_firstRow = 0;
+        std::optional<Drag> m_drag;
+        SDL_FPoint m_viewOffset = INITIAL_VIEW;
+        std::string m_status;
+        bool m_addingSprite = false;
+        bool m_panning = false;
+        bool m_running = true;
+    };
+
+    int runEditor(int argc, char** argv) {
+        SceneEditor editor;
+        if (!editor.initialize()) {
+            std::cerr << "Could not open the scene editor. " << SDL_GetError() << '\n';
+            return 1;
+        }
+        if (argc == 2 && !editor.open(fs::u8path(argv[1]))) {
+            std::cerr << editor.status() << '\n';
+            return 1;
+        }
+        editor.run();
+        return 0;
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) == "--help")) {
+        std::cout << "Usage: Tweny2SceneEditor [file.tweny2scene]\n";
+        return argc > 2 ? 1 : 0;
+    }
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        std::cerr << "Could not start SDL. " << SDL_GetError() << '\n';
+        return 1;
+    }
+    int result = 1;
+    try {
+        result = runEditor(argc, argv);
+    } catch (const fs::filesystem_error& error) {
+        std::cerr << error.what() << '\n';
+    }
+    SDL_Quit();
+    return result;
+}

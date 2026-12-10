@@ -55,7 +55,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(tweny2_top_level ON)
 endif()
 option(TWENY2_BUILD_DEMO "Build the Tweny2 example game" ${tweny2_top_level})
-option(TWENY2_BUILD_EDITOR "Build the Tweny2 tilemap editor and scene preview" ${tweny2_top_level})
+option(TWENY2_BUILD_EDITOR "Build the Tweny2 desktop editors and scene preview" ${tweny2_top_level})
 
 if(TWENY2_BUILD_DEMO)
     add_executable(Tweny2 game/main.cpp)
@@ -89,6 +89,15 @@ if(TWENY2_BUILD_EDITOR)
         tools/editor/Playtest.cpp
     )
     target_link_libraries(Tweny2Editor PRIVATE Tweny2::App)
+
+    add_executable(Tweny2SceneEditor
+        tools/scene-editor/main.cpp
+        tools/scene-editor/SceneDocument.cpp
+        tools/scene-editor/SceneView.cpp
+        tools/editor/EditorDialog.cpp
+        tools/editor/EditorView.cpp
+    )
+    target_link_libraries(Tweny2SceneEditor PRIVATE Tweny2::App)
 
     add_executable(Tweny2ScenePreview tools/scene-preview/main.cpp)
     target_link_libraries(Tweny2ScenePreview PRIVATE Tweny2::App)
