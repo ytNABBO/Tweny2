@@ -40,7 +40,8 @@ namespace Tweny2 {
                          int expectedColumns = 0, int expectedRows = 0);
             bool saveCsv(const std::filesystem::path& path, std::string& error,
                          TilemapSaveMode mode, std::string_view header,
-                         const std::vector<CsvSection>& extraSections = {}) const;
+                         const std::vector<CsvSection>& extraSections = {},
+                         std::string_view trailer = {}) const;
 
             bool contains(int column, int row) const;
             std::size_t index(int column, int row) const;
@@ -54,5 +55,11 @@ namespace Tweny2 {
         std::string name;
         TilemapData data;
         bool collidable = false;
+    };
+
+    struct TilemapMarker {
+        std::string name;
+        int column = 0;
+        int row = 0;
     };
 }

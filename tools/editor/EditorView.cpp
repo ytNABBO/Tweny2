@@ -286,9 +286,44 @@ namespace Tweny2Editor {
             fill(renderer, {visor.x + 1, visor.y + 1, std::max(1, visor.w / 3), 1}, ACCENT);
         }
 
+        void drawMarkers(SDL_Renderer* renderer, const std::vector<Tweny2::TilemapMarker>& markers,
+                         const SDL_Rect& canvas, const EditorViewState& state,
+                         double originX, double originY, double cellSize) {
+            const int radius = static_cast<int>(std::clamp(cellSize * 0.25, 4.0, 10.0));
+            const auto drawMarker = [&](const Tweny2::TilemapMarker& marker, bool selected) {
+                const double x = originX + (static_cast<double>(marker.column) + 0.5) * cellSize;
+                const double y = originY + (static_cast<double>(marker.row) + 0.5) * cellSize;
+                if (x + radius < canvas.x || x - radius >= canvas.x + canvas.w ||
+                    y + radius < canvas.y || y - radius >= canvas.y + canvas.h) {
+                    return;
+                }
+                const auto centerX = static_cast<int>(std::round(x));
+                const auto centerY = static_cast<int>(std::round(y));
+                color(renderer, WORKSPACE);
+                for (int dy = -radius; dy <= radius; ++dy) {
+                    const int halfWidth = radius - std::abs(dy);
+                    SDL_RenderDrawLine(renderer, centerX - halfWidth, centerY + dy, centerX + halfWidth, centerY + dy);
+                }
+                color(renderer, selected ? ACCENT : WARNING);
+                const int innerRadius = radius - 2;
+                for (int dy = -innerRadius; dy <= innerRadius; ++dy) {
+                    const int halfWidth = innerRadius - std::abs(dy);
+                    SDL_RenderDrawLine(renderer, centerX - halfWidth, centerY + dy, centerX + halfWidth, centerY + dy);
+                }
+            };
+            for (std::size_t index = 0; index < markers.size(); ++index) {
+                if (state.activeMarker != index) {
+                    drawMarker(markers[index], false);
+                }
+            }
+            if (state.activeMarker && *state.activeMarker < markers.size()) {
+                drawMarker(markers[*state.activeMarker], true);
+            }
+        }
+
         void drawMap(SDL_Renderer* renderer, SDL_Texture* tileset, const Tweny2::TilemapData& map,
-                     const std::vector<Tweny2::TilemapLayer>& layers, const SDL_Rect& canvas,
-                     const EditorViewState& state) {
+                     const std::vector<Tweny2::TilemapLayer>& layers, const std::vector<Tweny2::TilemapMarker>& markers,
+                     const SDL_Rect& canvas, const EditorViewState& state) {
             const double cellSize = state.tileSize * state.zoom;
             const double originX = canvas.x + static_cast<double>(state.panX);
             const double originY = canvas.y + static_cast<double>(state.panY);
@@ -354,6 +389,9 @@ namespace Tweny2Editor {
                     outline(renderer, {cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2}, ACCENT);
                 }
             }
+            if (state.markerMode && !state.playing) {
+                drawMarkers(renderer, markers, canvas, state, originX, originY, cellSize);
+            }
 
             SDL_RenderSetClipRect(renderer, nullptr);
             outline(renderer, canvas, BORDER);
@@ -410,7 +448,7 @@ namespace Tweny2Editor {
 
             drawText(renderer, "TILES", layout.palette.x, panel.y + 14, 2,
                      state.hasDocument ? TEXT : DISABLED, 62);
-            const bool canSetSolid = state.hasDocument && !state.playing &&
+            const bool canSetSolid = state.hasDocument && !state.playing && !state.markerMode &&
                                      state.selectedTile > 0 && state.selectedTile <= state.tileCount;
             drawButton(renderer, layout.solidButton, "SOLID", canSetSolid, isSolidTile(state, state.selectedTile));
             if (!state.hasDocument) {
@@ -455,9 +493,22 @@ namespace Tweny2Editor {
                 drawText(renderer, scroll, x, legendY + (14 - 7 * scale) / 2, scale, MUTED,
                          layout.palette.x + layout.palette.w - x);
             }
-            if (state.playing) {
+            if (state.playing || state.markerMode) {
                 fill(renderer, {panel.x + 1, panel.y + 1, panel.w - 2, panel.h - 2}, {13, 20, 29, 110});
             }
+        }
+
+        void drawListScrollbar(SDL_Renderer* renderer, const SDL_Rect& list, std::size_t offset,
+                               std::size_t visible, std::size_t count) {
+            if (list.h <= 0 || count <= visible) {
+                return;
+            }
+            const SDL_Rect track{list.x + list.w + 5, list.y, 3, list.h};
+            const int thumbHeight = std::max(6, static_cast<int>(track.h * static_cast<double>(visible) / count));
+            const double position = static_cast<double>(offset) / (count - visible);
+            const int thumbY = track.y + static_cast<int>(position * (track.h - thumbHeight));
+            fill(renderer, track, BORDER);
+            fill(renderer, {track.x, thumbY, track.w, thumbHeight}, MUTED);
         }
 
         void drawLayers(SDL_Renderer* renderer, const std::vector<Tweny2::TilemapLayer>& layers,
@@ -498,15 +549,38 @@ namespace Tweny2Editor {
                     fill(renderer, {item.x + item.w - 11, item.y + 4, 3, item.h - 8}, WARNING);
                 }
             }
-            const auto visible = static_cast<std::size_t>(layout.visibleLayerRows);
-            if (layout.layerList.h > 0 && count > visible) {
-                const SDL_Rect track{layout.layerList.x + layout.layerList.w + 5, layout.layerList.y, 3, layout.layerList.h};
-                const int thumbHeight = std::max(6, static_cast<int>(track.h * static_cast<double>(visible) / count));
-                const double position = static_cast<double>(state.layerRow) / (count - visible);
-                const int thumbY = track.y + static_cast<int>(position * (track.h - thumbHeight));
-                fill(renderer, track, BORDER);
-                fill(renderer, {track.x, thumbY, track.w, thumbHeight}, MUTED);
+            drawListScrollbar(renderer, layout.layerList, state.layerRow, layout.visibleLayerRows, count);
+            if (state.playing) {
+                fill(renderer, {panel.x + 1, panel.y + 1, panel.w - 2, panel.h - 2}, {13, 20, 29, 110});
             }
+        }
+
+        void drawMarkerPanel(SDL_Renderer* renderer, const std::vector<Tweny2::TilemapMarker>& markers,
+                             const EditorLayout& layout, const EditorViewState& state) {
+            const auto& panel = layout.layersPanel;
+            fill(renderer, panel, PANEL);
+            outline(renderer, panel, BORDER);
+            const bool editable = state.hasDocument && !state.playing;
+            const bool selected = state.activeMarker && *state.activeMarker < markers.size();
+            drawText(renderer, "MARKERS", layout.layerList.x, panel.y + 13, 2, TEXT, 100);
+            drawButton(renderer, layout.addLayerButton, "+", editable, state.markerPlacement == MarkerPlacement::Add);
+            drawButton(renderer, layout.removeLayerButton, "-", editable && selected);
+            drawButton(renderer, layout.moveMarkerButton, "MOVE", editable && selected, state.markerPlacement == MarkerPlacement::Move);
+            drawButton(renderer, layout.renameMarkerButton, "RENAME", editable && selected);
+
+            for (int row = 0; row < layout.visibleLayerRows; ++row) {
+                const auto index = state.markerRow + static_cast<std::size_t>(row);
+                if (index >= markers.size()) {
+                    break;
+                }
+                const bool active = state.activeMarker == index;
+                const SDL_Rect item{layout.layerList.x, layout.layerList.y + row * layout.layerRowHeight,
+                                    layout.layerList.w, layout.layerRowHeight - 2};
+                fill(renderer, item, active ? ACCENT_BACKGROUND : CONTROL);
+                outline(renderer, item, active ? ACCENT : BORDER);
+                drawText(renderer, markers[index].name, item.x + 7, item.y + 3, 2, active ? ACCENT : TEXT, item.w - 14);
+            }
+            drawListScrollbar(renderer, layout.layerList, state.markerRow, layout.visibleLayerRows, markers.size());
             if (state.playing) {
                 fill(renderer, {panel.x + 1, panel.y + 1, panel.w - 2, panel.h - 2}, {13, 20, 29, 110});
             }
@@ -539,6 +613,7 @@ namespace Tweny2Editor {
             drawButton(renderer, layout.fitButton, "FIT", editable);
             drawButton(renderer, layout.gridButton, "GRID", editable, state.grid);
             drawButton(renderer, layout.playButton, state.playing ? "STOP" : "PLAY", state.hasDocument, true);
+            drawButton(renderer, layout.markerModeButton, "MARK", editable, state.markerMode);
         }
 
         void drawStatus(SDL_Renderer* renderer, const Tweny2::TilemapData& map,
@@ -568,8 +643,12 @@ namespace Tweny2Editor {
             }
             drawText(renderer, status, MARGIN, footerY + 9, 2, TEXT, positionX - 2 * MARGIN);
             if (state.hasDocument) {
-                const std::string_view controls = state.playing ? "WASD / Arrows move   Esc / F5 stop" :
-                    "LMB paint   RMB erase   MMB pan   Wheel zoom   Ctrl+S save";
+                std::string_view controls = "LMB paint   RMB erase   MMB pan   Wheel zoom   Ctrl+S save";
+                if (state.playing) {
+                    controls = "WASD / Arrows move   Esc / F5 stop";
+                } else if (state.markerMode) {
+                    controls = "Click a tile to place or select   MMB pan   Wheel zoom";
+                }
                 drawText(renderer, controls, MARGIN, footerY + 28, 2, MUTED, layout.width - 2 * MARGIN);
             }
         }
@@ -602,6 +681,8 @@ namespace Tweny2Editor {
         layout.layerUpButton = {sidebarContentX, actionY, 32, 22};
         layout.layerDownButton = {sidebarContentX + 38, actionY, 54, 22};
         layout.layerCollisionButton = {sidebarContentX + 100, actionY, 92, 22};
+        layout.moveMarkerButton = {sidebarContentX, actionY, 80, 22};
+        layout.renameMarkerButton = {sidebarContentX + 88, actionY, 104, 22};
         int buttonX = MARGIN;
         const auto toolbarButton = [&buttonX](int buttonWidth, int gap = 8) {
             const SDL_Rect button{buttonX, TOOLBAR_Y, buttonWidth, TOOLBAR_HEIGHT};
@@ -617,11 +698,12 @@ namespace Tweny2Editor {
         layout.fitButton = toolbarButton(55);
         layout.gridButton = toolbarButton(62);
         layout.playButton = toolbarButton(76);
+        layout.markerModeButton = toolbarButton(67);
         return layout;
     }
 
     int paletteTileAt(const EditorLayout& layout, const EditorViewState& state, SDL_Point position) {
-        if (!state.hasDocument || state.playing || !SDL_PointInRect(&position, &layout.palette)) {
+        if (!state.hasDocument || state.playing || state.markerMode || !SDL_PointInRect(&position, &layout.palette)) {
             return -1;
         }
         const int column = (position.x - layout.palette.x) / PALETTE_CELL_SIZE;
@@ -632,8 +714,8 @@ namespace Tweny2Editor {
     }
 
     void drawEditor(SDL_Renderer* renderer, SDL_Texture* tileset, const Tweny2::TilemapData& map,
-                    const std::vector<Tweny2::TilemapLayer>& layers, const EditorLayout& layout,
-                    const EditorViewState& state) {
+                    const std::vector<Tweny2::TilemapLayer>& layers, const std::vector<Tweny2::TilemapMarker>& markers,
+                    const EditorLayout& layout, const EditorViewState& state) {
         if (layout.width <= 0 || layout.height <= 0) {
             return;
         }
@@ -644,12 +726,16 @@ namespace Tweny2Editor {
         SDL_RenderClear(renderer);
         drawToolbar(renderer, layout, state);
         if (state.hasDocument) {
-            drawMap(renderer, tileset, map, layers, layout.canvas, state);
+            drawMap(renderer, tileset, map, layers, markers, layout.canvas, state);
         } else {
             drawEmptyWorkspace(renderer, layout.canvas);
         }
         drawPalette(renderer, tileset, layout, state);
-        drawLayers(renderer, layers, layout, state);
+        if (state.markerMode) {
+            drawMarkerPanel(renderer, markers, layout, state);
+        } else {
+            drawLayers(renderer, layers, layout, state);
+        }
         drawStatus(renderer, map, layout, state);
     }
 }

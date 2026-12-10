@@ -152,20 +152,33 @@ namespace Tweny2 {
         }
 
         applyLoadedMap(std::move(asset.data), tileset, settings.tileSize, settings.tilesetColumns,
-                       std::move(asset.layers));
+                       std::move(asset.layers), std::move(asset.markers));
         setSolidTiles(std::move(asset.settings.solidTiles));
         error.clear();
         return true;
     }
 
     void Tilemap::applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols,
-                                  std::vector<TilemapLayer> layers) {
+                                  std::vector<TilemapLayer> layers, std::vector<TilemapMarker> markers) {
         m_map = std::move(data);
         m_layers = std::move(layers);
+        m_markers = std::move(markers);
         m_tileset = tileset;
         m_tileSize = tileSize;
         m_tilesetCols = tilesetCols;
         std::cout << "Tilemap loaded: " << m_map.columns() << "x" << m_map.rows() << " tiles\n";
+    }
+
+    std::optional<SDL_FPoint> Tilemap::markerPosition(std::string_view name) const {
+        const auto marker = std::find_if(m_markers.begin(), m_markers.end(), [&](const TilemapMarker& entry) {
+            return entry.name == name;
+        });
+        if (marker == m_markers.end()) {
+            return std::nullopt;
+        }
+
+        return SDL_FPoint{static_cast<float>((marker->column + 0.5) * m_tileSize),
+                          static_cast<float>((marker->row + 0.5) * m_tileSize)};
     }
 
     void Tilemap::draw(SDL_Renderer* renderer, float offsetX, float offsetY) {

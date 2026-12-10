@@ -211,6 +211,33 @@ namespace {
         std::ofstream(path, std::ios::app) << "unexpected trailing data\n";
         require(!asset.load(path, error) && asset.layers.size() == 2, "A failed layered load must preserve the asset");
     }
+
+    void testNamedMarkers() {
+        std::string error;
+        Tweny2::TilemapData grid;
+        require(grid.create(4, 3, error), "Expected a grid for markers");
+        Tweny2::TilemapSettings settings;
+        settings.tilesetPath = "native textures/tile sheet.png";
+        const std::filesystem::path path = "marked.tweny2map";
+        const std::vector<Tweny2::TilemapMarker> markers{{"Player spawn", 1, 0}, {"Exit \"North\"", 3, 2}};
+        const bool saved = Tweny2::TilemapAsset::save(path, grid, settings, {}, markers, error);
+        require(saved, "Expected a marker-only native save. " + error);
+
+        Tweny2::TilemapAsset asset;
+        const bool loaded = asset.load(path, error);
+        require(loaded, "Expected a marker-only native load. " + error);
+        require(asset.layers.empty() && asset.markers.size() == 2 &&
+                asset.markers[0].name == "Player spawn" && asset.markers[0].column == 1 && asset.markers[0].row == 0 &&
+                asset.markers[1].name == "Exit \"North\"" && asset.markers[1].column == 3 && asset.markers[1].row == 2,
+                "Marker names and tile positions must survive a native round trip");
+
+        require(!Tweny2::TilemapAsset::save(path, grid, settings, {}, {{"Spawn", 0, 0}, {"Spawn", 1, 0}}, error),
+                "Duplicate marker names must fail before replacing a native map");
+        require(!Tweny2::TilemapAsset::save(path, grid, settings, {}, {{"Outside", 4, 0}}, error),
+                "Markers outside the grid must fail before replacing a native map");
+        require(asset.load(path, error) && asset.markers.size() == 2, "An invalid marker save must preserve the file");
+        require(asset.load("authored.TWENY2MAP", error) && asset.markers.empty(), "Loading a v1 map must clear prior markers");
+    }
 }
 
 int main() {
@@ -226,6 +253,7 @@ int main() {
         testInMemorySnapshot();
         testNativeAsset();
         testLayeredAsset();
+        testNamedMarkers();
     } catch (const std::exception& error) {
         std::cerr << "Tilemap test failed. " << error.what() << '\n';
         return 1;

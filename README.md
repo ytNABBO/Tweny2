@@ -56,6 +56,12 @@ In **Layers**, use **+** to add an overlay, then select its row before painting.
 
 Save layered maps as `.tweny2map` to keep the layer order and collision settings. **Save As** to CSV exports the topmost non-empty tile in each cell and keeps the layered map open for editing.
 
+## Place named markers
+
+Choose **Mark** or press **M** to switch to marker editing. Click a map tile to place a marker or select one already there. **+** places a new marker on the next tile you click. Select a marker and use **Move**, **Rename**, or **-** to edit it. These changes support undo and redo. In **Mark** mode, Play starts at the selected marker if its tile is walkable.
+
+Save markers in `.tweny2map` files. After calling `Tilemap::loadAsset()` in your game, use `map.markerPosition("Player spawn")` to look up that marker by its exact name. The result is an `std::optional<SDL_FPoint>` containing the tile center in world pixels when the marker exists. Use markers for positions such as spawn points, exits, and pickups. CSV export writes the tile grid.
+
 In a game, load a native map through `Tilemap::loadAsset()`. Pass the map path, an `AssetManager`, and the SDL renderer. The map uses the cached tileset and the saved solid tile IDs. Keep the asset manager and its texture cache alive while the map is in use.
 
 ```cpp

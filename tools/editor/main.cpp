@@ -12,10 +12,12 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
     namespace fs = std::filesystem;
@@ -89,6 +91,15 @@ namespace {
         }
     };
 
+    template <class Item>
+    std::string nextNumberedName(std::string_view prefix, const std::vector<Item>& items, std::size_t number) {
+        std::string name;
+        do {
+            name = std::string(prefix) + " " + std::to_string(number++);
+        } while (std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.name == name; }));
+        return name;
+    }
+
     class Editor {
     public:
         ~Editor() { m_dialog.close(); }
@@ -137,9 +148,11 @@ namespace {
                     preview.panX = m_playtest.panX();
                     preview.panY = m_playtest.panY();
                     preview.playtestBody = m_playtest.body();
-                    drawEditor(m_renderer.get(), texture, m_document.map(), m_document.layers(), m_layout, preview);
+                    drawEditor(m_renderer.get(), texture, m_document.map(), m_document.layers(), m_document.markers(),
+                               m_layout, preview);
                 } else {
-                    drawEditor(m_renderer.get(), texture, m_document.map(), m_document.layers(), m_layout, m_view);
+                    drawEditor(m_renderer.get(), texture, m_document.map(), m_document.layers(), m_document.markers(),
+                               m_layout, m_view);
                 }
                 m_dialog.draw(m_renderer.get(), m_layout.width, m_layout.height);
                 SDL_RenderPresent(m_renderer.get());
@@ -237,7 +250,9 @@ namespace {
             m_view.selectedTile = 1;
             m_view.paletteRow = 0;
             m_view.layerRow = 0;
-            syncLayerList(true);
+            m_view.markerRow = 0;
+            m_view.markerPlacement = MarkerPlacement::None;
+            syncSidebar(true);
             m_view.solidTiles = m_document.settings().solidTiles;
             m_view.fileName = std::move(fileName);
             m_view.status = creating ? "New map. Save to write the CSV." : "Map opened.";
@@ -268,7 +283,7 @@ namespace {
             }
             m_layout = next;
             scrollPalette(0);
-            syncLayerList(true);
+            syncSidebar(true);
             if (m_view.hasDocument) {
                 clampPan();
             }
@@ -358,8 +373,14 @@ namespace {
             stopDrag();
             m_spaceDown = false;
             SDL_GetMouseState(&m_pointer.x, &m_pointer.y);
+            SDL_Point preferred = tileAt(m_pointer);
+            if (m_view.markerMode && m_document.activeMarker()) {
+                const auto& marker = m_document.markers()[*m_document.activeMarker()];
+                preferred = {marker.column, marker.row};
+            }
+            m_view.markerPlacement = MarkerPlacement::None;
             std::string error;
-            if (!m_playtest.start(m_document.map(), m_view.tileSize, m_view.solidTiles, tileAt(m_pointer),
+            if (!m_playtest.start(m_document.map(), m_view.tileSize, m_view.solidTiles, preferred,
                                   m_layout.canvas, error, m_document.layers())) {
                 m_view.status = std::move(error);
                 return;
@@ -402,7 +423,7 @@ namespace {
             if (!m_view.hasDocument) {
                 return false;
             }
-            if (offerNativeSaveAs && !m_document.nativeFormat() && !m_document.layers().empty()) {
+            if (offerNativeSaveAs && !m_document.nativeFormat() && m_document.requiresNativeFormat()) {
                 startDialog(FileDialogMode::SaveAs);
                 return false;
             }
@@ -419,7 +440,8 @@ namespace {
         void undo() {
             stopDrag();
             if (m_document.undo()) {
-                syncLayerList(true);
+                m_view.markerPlacement = MarkerPlacement::None;
+                syncSidebar(true);
                 m_view.status = "Undid last edit.";
             }
         }
@@ -427,7 +449,8 @@ namespace {
         void redo() {
             stopDrag();
             if (m_document.redo()) {
-                syncLayerList(true);
+                m_view.markerPlacement = MarkerPlacement::None;
+                syncSidebar(true);
                 m_view.status = "Redid last edit.";
             }
         }
@@ -475,6 +498,7 @@ namespace {
             }
             stopDrag();
             m_spaceDown = false;
+            m_view.markerPlacement = MarkerPlacement::None;
             FileDialogFields fields;
             if (m_view.hasDocument) {
                 fields.tilesetPath = m_document.settings().tilesetPath.u8string();
@@ -523,7 +547,7 @@ namespace {
                 }
                 mode = Tweny2::TilemapSaveMode::Replace;
             }
-            const bool exporting = !m_document.layers().empty() && !Tweny2::isTilemapAssetPath(path);
+            const bool exporting = m_document.requiresNativeFormat() && !Tweny2::isTilemapAssetPath(path);
             std::string error;
             if (!m_document.saveAs(path, error, mode)) {
                 m_dialog.setError(error);
@@ -536,6 +560,17 @@ namespace {
 
         void submitDialog() {
             const auto& fields = m_dialog.fields();
+            if (m_dialog.mode() == FileDialogMode::RenameMarker) {
+                std::string error;
+                if (m_document.renameActiveMarker(fields.markerName, error)) {
+                    syncSidebar(true);
+                    m_view.status = "Marker renamed.";
+                    m_dialog.close();
+                } else {
+                    m_dialog.setError(std::move(error));
+                }
+                return;
+            }
             try {
                 auto mapPath = dialogPath(fields.mapPath);
                 if (mapPath.empty()) {
@@ -581,42 +616,46 @@ namespace {
             }
         }
 
-        std::size_t lastLayerListRow() const {
-            const auto count = m_document.layers().size() + 1;
+        std::size_t lastSidebarRow(std::size_t count) const {
             const auto visible = static_cast<std::size_t>(m_layout.visibleLayerRows);
             return count > visible ? count - visible : 0;
         }
 
-        void syncLayerList(bool revealActive) {
-            m_view.activeLayer = m_document.activeLayer();
-            m_view.layerRow = std::min(m_view.layerRow, lastLayerListRow());
-            if (revealActive && m_layout.visibleLayerRows > 0) {
-                // UI order starts at the topmost layer. Document order starts at the base.
-                const auto row = m_document.layers().size() - m_view.activeLayer;
+        void syncSidebarRow(std::size_t& offset, std::size_t count, std::optional<std::size_t> activeRow,
+                            bool revealActive) {
+            offset = std::min(offset, lastSidebarRow(count));
+            if (revealActive && activeRow && m_layout.visibleLayerRows > 0) {
                 const auto visible = static_cast<std::size_t>(m_layout.visibleLayerRows);
-                if (row < m_view.layerRow) {
-                    m_view.layerRow = row;
-                } else if (row - m_view.layerRow >= visible) {
-                    m_view.layerRow = row - visible + 1;
+                if (*activeRow < offset) {
+                    offset = *activeRow;
+                } else if (*activeRow - offset >= visible) {
+                    offset = *activeRow - visible + 1;
                 }
             }
         }
 
-        void scrollLayers(int steps) {
+        void syncSidebar(bool revealActive) {
+            m_view.activeLayer = m_document.activeLayer();
+            m_view.activeMarker = m_document.activeMarker();
+            // UI order starts at the topmost layer. Document order starts at the base.
+            const auto overlays = m_document.layers().size();
+            syncSidebarRow(m_view.layerRow, overlays + 1, overlays - m_view.activeLayer, revealActive);
+            syncSidebarRow(m_view.markerRow, m_document.markers().size(), m_view.activeMarker, revealActive);
+        }
+
+        void scrollSidebar(int steps) {
+            auto& offset = m_view.markerMode ? m_view.markerRow : m_view.layerRow;
+            const auto count = m_view.markerMode ? m_document.markers().size() : m_document.layers().size() + 1;
             if (steps > 0) {
-                m_view.layerRow -= std::min(m_view.layerRow, static_cast<std::size_t>(steps));
+                offset -= std::min(offset, static_cast<std::size_t>(steps));
             } else {
-                m_view.layerRow += std::min(lastLayerListRow() - m_view.layerRow, static_cast<std::size_t>(-steps));
+                offset += std::min(lastSidebarRow(count) - offset, static_cast<std::size_t>(-steps));
             }
         }
 
         void addLayer() {
             const auto& layers = m_document.layers();
-            std::string name;
-            auto number = layers.size() + 2;
-            do {
-                name = "Layer " + std::to_string(number++);
-            } while (std::any_of(layers.begin(), layers.end(), [&](const auto& layer) { return layer.name == name; }));
+            const auto name = nextNumberedName("Layer", layers, layers.size() + 2);
             std::string error;
             m_view.status = m_document.addLayer(name, error) ? "Added " + name + "." : std::move(error);
         }
@@ -643,7 +682,94 @@ namespace {
                     m_document.selectLayer(m_document.layers().size() - row);
                 }
             }
-            syncLayerList(true);
+            syncSidebar(true);
+        }
+
+        void toggleMarkerMode() {
+            if (!m_view.hasDocument) {
+                return;
+            }
+            stopDrag();
+            m_view.markerMode = !m_view.markerMode;
+            m_view.markerPlacement = MarkerPlacement::None;
+            m_view.status.clear();
+            syncSidebar(true);
+        }
+
+        void removeMarker() {
+            m_view.markerPlacement = MarkerPlacement::None;
+            if (m_document.removeActiveMarker()) {
+                m_view.status = "Marker removed.";
+                syncSidebar(true);
+            }
+        }
+
+        void renameMarker() {
+            if (const auto marker = m_document.activeMarker()) {
+                FileDialogFields fields;
+                fields.markerName = m_document.markers()[*marker].name;
+                m_view.markerPlacement = MarkerPlacement::None;
+                m_dialog.open(FileDialogMode::RenameMarker, fields);
+            }
+        }
+
+        void markerPanelClick(SDL_Point point) {
+            if (SDL_PointInRect(&point, &m_layout.addLayerButton)) {
+                m_view.markerPlacement = MarkerPlacement::Add;
+                m_view.status = "Click a tile to place the new marker.";
+            } else if (SDL_PointInRect(&point, &m_layout.removeLayerButton)) {
+                removeMarker();
+            } else if (SDL_PointInRect(&point, &m_layout.moveMarkerButton)) {
+                if (m_document.activeMarker()) {
+                    m_view.markerPlacement = MarkerPlacement::Move;
+                    m_view.status = "Click the destination tile.";
+                }
+            } else if (SDL_PointInRect(&point, &m_layout.renameMarkerButton)) {
+                renameMarker();
+            } else if (SDL_PointInRect(&point, &m_layout.layerList)) {
+                const auto row = m_view.markerRow + static_cast<std::size_t>((point.y - m_layout.layerList.y) / m_layout.layerRowHeight);
+                if (m_document.selectMarker(row)) {
+                    m_view.markerPlacement = MarkerPlacement::None;
+                    m_view.status.clear();
+                    syncSidebar(true);
+                }
+            }
+        }
+
+        void placeOrSelectMarker(SDL_Point tile) {
+            if (tile.x < 0 || tile.y < 0) {
+                return;
+            }
+            const auto placement = m_view.markerPlacement;
+            m_view.markerPlacement = MarkerPlacement::None;
+            if (placement == MarkerPlacement::Move) {
+                if (m_document.moveActiveMarker(tile.x, tile.y)) {
+                    m_view.status = "Marker moved.";
+                } else {
+                    m_view.status.clear();
+                }
+                return;
+            }
+
+            const auto& markers = m_document.markers();
+            if (placement == MarkerPlacement::None) {
+                const auto hit = [&](const auto& marker) { return marker.column == tile.x && marker.row == tile.y; };
+                const auto active = m_document.activeMarker();
+                if (active && hit(markers[*active])) {
+                    return;
+                }
+                const auto marker = std::find_if(markers.begin(), markers.end(), hit);
+                if (marker != markers.end()) {
+                    m_document.selectMarker(static_cast<std::size_t>(marker - markers.begin()));
+                    m_view.status.clear();
+                    syncSidebar(true);
+                    return;
+                }
+            }
+            const auto name = nextNumberedName("Marker", markers, 1);
+            std::string error;
+            m_view.status = m_document.addMarker(name, tile.x, tile.y, error) ? "Added " + name + "." : std::move(error);
+            syncSidebar(true);
         }
 
         void buttonDown(const SDL_MouseButtonEvent& button) {
@@ -652,6 +778,10 @@ namespace {
                 return;
             }
             if (button.button == SDL_BUTTON_LEFT) {
+                if (SDL_PointInRect(&m_pointer, &m_layout.markerModeButton)) {
+                    toggleMarkerMode();
+                    return;
+                }
                 if (SDL_PointInRect(&m_pointer, &m_layout.playButton)) {
                     startPlaytest();
                     return;
@@ -674,10 +804,14 @@ namespace {
             }
             if (button.button == SDL_BUTTON_LEFT) {
                 if (SDL_PointInRect(&m_pointer, &m_layout.layersPanel)) {
-                    layerClick(m_pointer);
+                    if (m_view.markerMode) {
+                        markerPanelClick(m_pointer);
+                    } else {
+                        layerClick(m_pointer);
+                    }
                     return;
                 }
-                if (SDL_PointInRect(&m_pointer, &m_layout.solidButton)) {
+                if (!m_view.markerMode && SDL_PointInRect(&m_pointer, &m_layout.solidButton)) {
                     toggleSolid();
                     return;
                 }
@@ -714,6 +848,11 @@ namespace {
             const bool panWithSpace = button.button == SDL_BUTTON_LEFT && m_spaceDown;
             if (button.button == SDL_BUTTON_MIDDLE || panWithSpace) {
                 m_drag = Drag::Pan;
+            } else if (m_view.markerMode) {
+                if (button.button == SDL_BUTTON_LEFT) {
+                    placeOrSelectMarker(tileAt(m_pointer));
+                }
+                return;
             } else if (button.button == SDL_BUTTON_LEFT || button.button == SDL_BUTTON_RIGHT) {
                 m_drag = button.button == SDL_BUTTON_LEFT ? Drag::Paint : Drag::Erase;
                 m_document.beginStroke();
@@ -749,7 +888,7 @@ namespace {
             }
             const int steps = std::clamp(wheel.y, -16, 16) * (wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
             if (SDL_PointInRect(&m_pointer, &m_layout.layersPanel)) {
-                scrollLayers(steps);
+                scrollSidebar(steps);
             } else if (SDL_PointInRect(&m_pointer, &m_layout.palettePanel)) {
                 scrollPalette(steps);
             } else if (SDL_PointInRect(&m_pointer, &m_layout.canvas)) {
@@ -778,7 +917,12 @@ namespace {
                 return;
             }
             if (key.keysym.sym == SDLK_ESCAPE) {
-                requestClose();
+                if (m_view.markerPlacement != MarkerPlacement::None) {
+                    m_view.markerPlacement = MarkerPlacement::None;
+                    m_view.status.clear();
+                } else {
+                    requestClose();
+                }
                 return;
             }
             if (!m_view.hasDocument) {
@@ -805,6 +949,8 @@ namespace {
                     }
                     break;
                 case SDLK_y: if (shortcut) { redo(); } break;
+                case SDLK_m: if (!shortcut) { toggleMarkerMode(); } break;
+                case SDLK_DELETE: if (m_view.markerMode) { removeMarker(); } break;
                 case SDLK_F5: startPlaytest(); break;
                 case SDLK_f: stopDrag(); fitMap(); break;
                 case SDLK_g: m_view.grid = !m_view.grid; break;

@@ -109,6 +109,7 @@ namespace Tweny2Editor {
         m_path = std::move(target);
         m_map = std::move(map);
         m_layers.clear();
+        m_markers.clear();
         m_settings = std::move(defaults);
         m_savedSettings.reset();
         m_maxTileId = maxTileId;
@@ -132,6 +133,7 @@ namespace Tweny2Editor {
         m_path = std::move(target);
         m_map = std::move(asset.data);
         m_layers = std::move(asset.layers);
+        m_markers = std::move(asset.markers);
         m_settings = std::move(asset.settings);
         m_savedSettings = std::move(savedSettings);
         m_maxTileId = std::numeric_limits<int>::max();
@@ -161,6 +163,7 @@ namespace Tweny2Editor {
         m_path = std::move(target);
         m_map = std::move(map);
         m_layers.clear();
+        m_markers.clear();
         m_settings = std::move(defaults);
         m_savedSettings.reset();
         m_maxTileId = maxTileId;
@@ -256,13 +259,99 @@ namespace Tweny2Editor {
         return true;
     }
 
+    bool MapDocument::selectMarker(std::size_t marker) {
+        if (marker >= m_markers.size()) {
+            return false;
+        }
+        m_activeMarker = marker;
+        return true;
+    }
+
+    bool MapDocument::markerInBounds(int col, int row) const {
+        return col >= 0 && col < m_map.columns() && row >= 0 && row < m_map.rows();
+    }
+
+    bool MapDocument::validMarkerName(const std::string& name, std::optional<std::size_t> except,
+                                      std::string& error) const {
+        if (name.empty() || name.find_first_of("\r\n") != std::string::npos || name.find('\0') != std::string::npos) {
+            error = "A marker needs a nonempty name on one line.";
+            return false;
+        }
+        for (std::size_t index = 0; index < m_markers.size(); ++index) {
+            if (index != except && m_markers[index].name == name) {
+                error = "A marker named '" + name + "' already exists.";
+                return false;
+            }
+        }
+        error.clear();
+        return true;
+    }
+
+    bool MapDocument::addMarker(std::string name, int col, int row, std::string& error) {
+        if (!markerInBounds(col, row)) {
+            error = "Place the marker inside the map.";
+            return false;
+        }
+        if (!validMarkerName(name, std::nullopt, error)) {
+            return false;
+        }
+        if (m_markers.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            error = "The map has reached the maximum marker count.";
+            return false;
+        }
+        if (m_markers.size() == m_markers.capacity()) {
+            m_markers.reserve(std::max(m_markers.size() + 1, m_markers.capacity() * 2));
+        }
+        Tweny2::TilemapMarker marker{std::move(name), col, row};
+        performEdit(MarkerPresenceEdit{m_markers.size(), m_activeMarker, true, std::move(marker)});
+        return true;
+    }
+
+    bool MapDocument::moveActiveMarker(int col, int row) {
+        if (!m_activeMarker || !markerInBounds(col, row)) {
+            return false;
+        }
+        const auto& marker = m_markers[*m_activeMarker];
+        if (marker.column == col && marker.row == row) {
+            return false;
+        }
+        performEdit(MarkerMoveEdit{*m_activeMarker, col, row});
+        return true;
+    }
+
+    bool MapDocument::renameActiveMarker(std::string name, std::string& error) {
+        if (!m_activeMarker) {
+            error = "Select a marker before renaming it.";
+            return false;
+        }
+        if (!validMarkerName(name, m_activeMarker, error)) {
+            return false;
+        }
+        if (m_markers[*m_activeMarker].name != name) {
+            performEdit(MarkerNameEdit{*m_activeMarker, std::move(name)});
+        }
+        return true;
+    }
+
+    bool MapDocument::removeActiveMarker() {
+        if (!m_activeMarker) {
+            return false;
+        }
+        std::optional<std::size_t> nextSelection;
+        if (m_markers.size() > 1) {
+            nextSelection = std::min(*m_activeMarker, m_markers.size() - 2);
+        }
+        performEdit(MarkerPresenceEdit{*m_activeMarker, nextSelection, false, std::nullopt});
+        return true;
+    }
+
     bool MapDocument::save(std::string& error) {
         if (m_path.empty()) {
             error = "Open or create a map before saving.";
             return false;
         }
-        if (!m_native && !m_layers.empty()) {
-            error = "Use Save As with a .tweny2map filename to save all layers.";
+        if (!m_native && requiresNativeFormat()) {
+            error = "Use Save As with a .tweny2map filename to save layers and markers.";
             return false;
         }
 
@@ -282,7 +371,7 @@ namespace Tweny2Editor {
             return false;
         }
         const bool native = Tweny2::isTilemapAssetPath(path);
-        if (!native && !m_layers.empty()) {
+        if (!native && requiresNativeFormat()) {
             if (sameDestination(m_path, target)) {
                 error = "Choose a separate CSV filename for the flattened export.";
                 return false;
@@ -308,7 +397,7 @@ namespace Tweny2Editor {
         if (native) {
             savedSettings.emplace(m_settings);
         }
-        const bool saved = native ? Tweny2::TilemapAsset::save(path, m_map, m_settings, m_layers, error, mode) :
+        const bool saved = native ? Tweny2::TilemapAsset::save(path, m_map, m_settings, m_layers, m_markers, error, mode) :
                                     m_map.save(path, error, mode);
         if (!saved) {
             return false;
@@ -324,6 +413,9 @@ namespace Tweny2Editor {
 
     bool MapDocument::exportCsv(const std::filesystem::path& path, std::string& error,
                                 Tweny2::TilemapSaveMode mode) const {
+        if (m_layers.empty()) {
+            return m_map.save(path, error, mode);
+        }
         Tweny2::TilemapData flattened;
         if (!flattened.create(m_map.columns(), m_map.rows(), error)) {
             return false;
@@ -453,6 +545,31 @@ namespace Tweny2Editor {
         m_activeLayer = edit.layer;
     }
 
+    void MapDocument::apply(MarkerPresenceEdit& edit, bool forward) {
+        auto slot = m_markers.begin() + static_cast<std::ptrdiff_t>(edit.marker);
+        if (forward == edit.added) {
+            m_markers.insert(slot, std::move(*edit.detached));
+            edit.detached.reset();
+            m_activeMarker = edit.marker;
+        } else {
+            edit.detached.emplace(std::move(*slot));
+            m_markers.erase(slot);
+            m_activeMarker = edit.selectionWithoutMarker;
+        }
+    }
+
+    void MapDocument::apply(MarkerMoveEdit& edit, bool) {
+        auto& marker = m_markers[edit.marker];
+        std::swap(marker.column, edit.column);
+        std::swap(marker.row, edit.row);
+        m_activeMarker = edit.marker;
+    }
+
+    void MapDocument::apply(MarkerNameEdit& edit, bool) {
+        m_markers[edit.marker].name.swap(edit.name);
+        m_activeMarker = edit.marker;
+    }
+
     bool MapDocument::canUndo() const {
         return m_position > 0 || !m_stroke.empty();
     }
@@ -485,6 +602,7 @@ namespace Tweny2Editor {
 
     void MapDocument::resetHistory(bool hasSavedFile) {
         m_activeLayer = 0;
+        m_activeMarker.reset();
         m_stroke.clear();
         m_history.clear();
         m_position = 0;

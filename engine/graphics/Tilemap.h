@@ -2,8 +2,10 @@
 
 #include <SDL2/SDL.h>
 #include <filesystem>
+#include <optional>
 #include <vector>
 #include <string>
+#include <string_view>
 #include "Texture.h"
 #include "TilemapData.h"
 
@@ -27,6 +29,10 @@ namespace Tweny2 {
             // Load a native map and its tileset from the asset cache. A failed load preserves this map.
             bool loadAsset(const std::filesystem::path& path, AssetManager& assets, SDL_Renderer* renderer,
                            std::string& error);
+
+            const std::vector<TilemapMarker>& markers() const { return m_markers; }
+            // Return the center of the named marker's tile in world pixels.
+            std::optional<SDL_FPoint> markerPosition(std::string_view name) const;
             
             void draw(SDL_Renderer* renderer, float offsetX = 0.0f, float offsetY = 0.0f); // Draws the entire map to screen
 
@@ -45,12 +51,13 @@ namespace Tweny2 {
 
         private:
             void applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols,
-                                std::vector<TilemapLayer> layers = {});
+                                std::vector<TilemapLayer> layers = {}, std::vector<TilemapMarker> markers = {});
             void drawLayer(const TilemapData& data, SDL_Renderer* renderer, SDL_Texture* texture,
                            float offsetX, float offsetY) const;
 
             TilemapData m_map;
             std::vector<TilemapLayer> m_layers;
+            std::vector<TilemapMarker> m_markers;
             Texture* m_tileset = nullptr; // Tileset — texture pointer (does not own it)
             int m_tileSize = 32; // Size of each tile in pixels
             int m_tilesetCols = 1; // Number of columns in the tileset

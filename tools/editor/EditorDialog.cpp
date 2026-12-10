@@ -25,23 +25,30 @@ namespace Tweny2Editor {
         constexpr SDL_Color SELECTION{39, 81, 83, 255};
         constexpr SDL_Color ERROR{255, 195, 121, 255};
 
+        enum class FieldKind { Path, Number, Text };
+
         struct FieldSpec {
             std::string FileDialogFields::* value;
             std::string_view label;
             std::string_view placeholder;
             int row;
             int half;
-            bool path;
+            FieldKind kind;
         };
 
         constexpr FieldSpec FIELDS[] = {
-            {&FileDialogFields::mapPath, "Map file path", "maps/level.tweny2map", 0, -1, true},
-            {&FileDialogFields::tilesetPath, "Tileset image path", "assets/tileset.png", 1, -1, true},
-            {&FileDialogFields::tileSize, "Tile size (px)", "32", 2, 0, false},
-            {&FileDialogFields::tilesetColumns, "Tileset columns", "Auto", 2, 1, false},
-            {&FileDialogFields::mapWidth, "Map columns", "40", 3, 0, false},
-            {&FileDialogFields::mapHeight, "Map rows", "24", 3, 1, false},
+            {&FileDialogFields::mapPath, "Map file path", "maps/level.tweny2map", 0, -1, FieldKind::Path},
+            {&FileDialogFields::tilesetPath, "Tileset image path", "assets/tileset.png", 1, -1, FieldKind::Path},
+            {&FileDialogFields::tileSize, "Tile size (px)", "32", 2, 0, FieldKind::Number},
+            {&FileDialogFields::tilesetColumns, "Tileset columns", "Auto", 2, 1, FieldKind::Number},
+            {&FileDialogFields::mapWidth, "Map columns", "40", 3, 0, FieldKind::Number},
+            {&FileDialogFields::mapHeight, "Map rows", "24", 3, 1, FieldKind::Number},
         };
+        constexpr FieldSpec MARKER_NAME{&FileDialogFields::markerName, "Marker name", "", 0, -1, FieldKind::Text};
+
+        const FieldSpec& fieldSpec(FileDialogMode mode, std::size_t index) {
+            return mode == FileDialogMode::RenameMarker ? MARKER_NAME : FIELDS[index];
+        }
 
         struct DialogLayout {
             SDL_Rect panel{};
@@ -55,6 +62,7 @@ namespace Tweny2Editor {
                 case FileDialogMode::New: return 6;
                 case FileDialogMode::Open: return 4;
                 case FileDialogMode::SaveAs: return 1;
+                case FileDialogMode::RenameMarker: return 1;
             }
             return 0;
         }
@@ -62,7 +70,7 @@ namespace Tweny2Editor {
         DialogLayout makeLayout(FileDialogMode mode, int windowWidth, int windowHeight) {
             DialogLayout result;
             const auto count = fieldCount(mode);
-            const int rows = FIELDS[count - 1].row + 1;
+            const int rows = fieldSpec(mode, count - 1).row + 1;
             const int panelWidth = std::clamp(windowWidth - 48, 0, 664);
             const int panelHeight = 164 + rows * FIELD_STEP;
             result.panel = {(windowWidth - panelWidth) / 2, (windowHeight - panelHeight) / 2,
@@ -72,7 +80,7 @@ namespace Tweny2Editor {
             const int innerWidth = std::max(0, panelWidth - 2 * PANEL_PADDING);
             const int halfWidth = std::max(0, (innerWidth - 16) / 2);
             for (std::size_t index = 0; index < count; ++index) {
-                const FieldSpec& field = FIELDS[index];
+                const FieldSpec& field = fieldSpec(mode, index);
                 const int x = innerX + (field.half == 1 ? halfWidth + 16 : 0);
                 const int width = field.half < 0 ? innerWidth : halfWidth;
                 result.inputs[index] = {x, result.panel.y + FIELD_TOP + field.row * FIELD_STEP,
@@ -127,6 +135,7 @@ namespace Tweny2Editor {
                 case FileDialogMode::New: return "NEW MAP";
                 case FileDialogMode::Open: return "OPEN MAP";
                 case FileDialogMode::SaveAs: return "SAVE MAP AS";
+                case FileDialogMode::RenameMarker: return "RENAME MARKER";
             }
             return {};
         }
@@ -136,6 +145,7 @@ namespace Tweny2Editor {
                 case FileDialogMode::New: return "CREATE";
                 case FileDialogMode::Open: return "OPEN";
                 case FileDialogMode::SaveAs: return "SAVE AS";
+                case FileDialogMode::RenameMarker: return "RENAME";
             }
             return {};
         }
@@ -212,7 +222,7 @@ namespace Tweny2Editor {
 
     void EditorDialog::focus(std::size_t field) {
         m_focusedField = field;
-        m_caret = (m_fields.*FIELDS[m_focusedField].value).size();
+        m_caret = (m_fields.*fieldSpec(m_mode, m_focusedField).value).size();
         m_anchor = 0;
     }
 
@@ -229,8 +239,9 @@ namespace Tweny2Editor {
             return;
         }
 
-        const auto& spec = FIELDS[m_focusedField];
-        if (!spec.path && !std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        const auto& spec = fieldSpec(m_mode, m_focusedField);
+        if (spec.kind == FieldKind::Number &&
+            !std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; })) {
             m_error = "Use digits for " + std::string(spec.label) + ".";
             return;
         }
@@ -243,7 +254,7 @@ namespace Tweny2Editor {
     }
 
     void EditorDialog::erase(bool backward) {
-        auto& value = m_fields.*FIELDS[m_focusedField].value;
+        auto& value = m_fields.*fieldSpec(m_mode, m_focusedField).value;
         auto begin = std::min(m_caret, m_anchor);
         auto end = std::max(m_caret, m_anchor);
         if (begin == end) {
@@ -263,7 +274,7 @@ namespace Tweny2Editor {
     EditorDialog::Result EditorDialog::handleKey(const SDL_KeyboardEvent& key) {
         const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
         const bool shortcut = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
-        const auto& value = m_fields.*FIELDS[m_focusedField].value;
+        const auto& value = m_fields.*fieldSpec(m_mode, m_focusedField).value;
 
         if (shortcut) {
             switch (key.keysym.sym) {
@@ -321,9 +332,9 @@ namespace Tweny2Editor {
             insert(event.text.text);
         } else if (event.type == SDL_KEYDOWN) {
             return handleKey(event.key);
-        } else if (event.type == SDL_DROPFILE && event.drop.file) {
-            const std::size_t destination = FIELDS[m_focusedField].path ? m_focusedField : 0;
-            m_fields.*FIELDS[destination].value = event.drop.file;
+        } else if (event.type == SDL_DROPFILE && event.drop.file && m_mode != FileDialogMode::RenameMarker) {
+            const std::size_t destination = fieldSpec(m_mode, m_focusedField).kind == FieldKind::Path ? m_focusedField : 0;
+            m_fields.*fieldSpec(m_mode, destination).value = event.drop.file;
             focus(destination);
             moveCaret(m_caret, false);
             m_error.clear();
@@ -344,7 +355,7 @@ namespace Tweny2Editor {
                 }
 
                 const auto capacity = textCapacity(box);
-                const auto& value = m_fields.*FIELDS[index].value;
+                const auto& value = m_fields.*fieldSpec(m_mode, index).value;
                 const bool alreadyFocused = index == m_focusedField;
                 const auto start = alreadyFocused ? visibleStart(value, m_caret, capacity) : 0;
                 const int relativeX = std::max(0, point.x - box.x - FIELD_PADDING);
@@ -378,7 +389,7 @@ namespace Tweny2Editor {
         Ui::fill(renderer, {contentX, layout.panel.y + 52, contentWidth, 1}, BORDER);
 
         for (std::size_t index = 0; index < fieldCount(m_mode); ++index) {
-            const auto& spec = FIELDS[index];
+            const auto& spec = fieldSpec(m_mode, index);
             drawField(renderer, layout.inputs[index], spec, m_fields.*spec.value,
                       index == m_focusedField, m_caret, m_anchor);
         }
@@ -386,8 +397,12 @@ namespace Tweny2Editor {
 
         const int messageY = layout.submit.y - 45;
         if (m_error.empty()) {
-            const auto hint = m_mode == FileDialogMode::Open ? "Native maps use saved tileset settings." :
-                                                            "Ctrl+V paste   Tab next field   Esc cancel";
+            auto hint = "Ctrl+V paste   Tab next field   Esc cancel";
+            if (m_mode == FileDialogMode::Open) {
+                hint = "Native maps use saved tileset settings.";
+            } else if (m_mode == FileDialogMode::RenameMarker) {
+                hint = "Ctrl+V paste   Esc cancel";
+            }
             Ui::drawText(renderer, hint, contentX, messageY,
                          TEXT_SCALE, MUTED, contentWidth);
         } else {

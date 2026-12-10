@@ -234,7 +234,7 @@ namespace Tweny2 {
 
     bool TilemapData::saveCsv(const std::filesystem::path& path, std::string& error,
                              TilemapSaveMode mode, std::string_view header,
-                             const std::vector<CsvSection>& extraSections) const {
+                             const std::vector<CsvSection>& extraSections, std::string_view trailer) const {
         if (m_tiles.empty()) {
             error = "no map to save";
             return false;
@@ -262,15 +262,16 @@ namespace Tweny2 {
             }
         }
 #endif
-        bool wroteCsv = !fileError && writeText(file, header) && writeCsv(file, *this);
+        bool wroteMap = !fileError && writeText(file, header) && writeCsv(file, *this);
         for (const auto& section : extraSections) {
-            if (!wroteCsv) {
+            if (!wroteMap) {
                 break;
             }
-            wroteCsv = writeText(file, section.header) && writeCsv(file, section.data);
+            wroteMap = writeText(file, section.header) && writeCsv(file, section.data);
         }
+        wroteMap = wroteMap && writeText(file, trailer);
         const bool closed = std::fclose(file) == 0;
-        const bool ready = wroteCsv && closed;
+        const bool ready = wroteMap && closed;
         if (ready) {
             if (mode == TilemapSaveMode::CreateNew) {
                 // Creating the link commits the complete file only if the destination is absent.

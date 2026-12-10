@@ -37,8 +37,17 @@ namespace Tweny2Editor {
         bool moveActiveLayer(int step);
         bool toggleActiveLayerCollision();
 
+        const std::vector<Tweny2::TilemapMarker>& markers() const { return m_markers; }
+        std::optional<std::size_t> activeMarker() const { return m_activeMarker; }
+        bool selectMarker(std::size_t marker);
+        bool addMarker(std::string name, int col, int row, std::string& error);
+        bool moveActiveMarker(int col, int row);
+        bool renameActiveMarker(std::string name, std::string& error);
+        bool removeActiveMarker();
+
         const std::filesystem::path& path() const { return m_path; }
         bool nativeFormat() const { return m_native; }
+        bool requiresNativeFormat() const { return !m_layers.empty() || !m_markers.empty(); }
         bool dirty() const;
 
         // Group changes between these calls into one undo step. A standalone paint is one step.
@@ -81,7 +90,26 @@ namespace Tweny2Editor {
             std::size_t layer;
         };
 
-        using Edit = std::variant<BrushEdit, LayerPresenceEdit, LayerMoveEdit, LayerCollisionEdit>;
+        struct MarkerPresenceEdit {
+            std::size_t marker;
+            std::optional<std::size_t> selectionWithoutMarker;
+            bool added;
+            std::optional<Tweny2::TilemapMarker> detached;
+        };
+
+        struct MarkerMoveEdit {
+            std::size_t marker;
+            int column;
+            int row;
+        };
+
+        struct MarkerNameEdit {
+            std::size_t marker;
+            std::string name;
+        };
+
+        using Edit = std::variant<BrushEdit, LayerPresenceEdit, LayerMoveEdit, LayerCollisionEdit,
+                                  MarkerPresenceEdit, MarkerMoveEdit, MarkerNameEdit>;
 
         void resetHistory(bool hasSavedFile);
         void reserveHistorySlot();
@@ -92,6 +120,11 @@ namespace Tweny2Editor {
         void apply(LayerPresenceEdit& edit, bool forward);
         void apply(LayerMoveEdit& edit, bool forward);
         void apply(LayerCollisionEdit& edit, bool forward);
+        void apply(MarkerPresenceEdit& edit, bool forward);
+        void apply(MarkerMoveEdit& edit, bool forward);
+        void apply(MarkerNameEdit& edit, bool forward);
+        bool markerInBounds(int col, int row) const;
+        bool validMarkerName(const std::string& name, std::optional<std::size_t> except, std::string& error) const;
         Tweny2::TilemapData& gridAt(std::size_t layer);
         bool saveRevision(const std::filesystem::path& path, bool native, std::string& error,
                           Tweny2::TilemapSaveMode mode);
@@ -100,6 +133,8 @@ namespace Tweny2Editor {
         Tweny2::TilemapData m_map;
         std::vector<Tweny2::TilemapLayer> m_layers;
         std::size_t m_activeLayer = 0;
+        std::vector<Tweny2::TilemapMarker> m_markers;
+        std::optional<std::size_t> m_activeMarker;
         std::filesystem::path m_path;
         Tweny2::TilemapSettings m_settings;
         std::optional<Tweny2::TilemapSettings> m_savedSettings;
