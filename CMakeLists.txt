@@ -14,8 +14,10 @@ find_package(SDL2_image REQUIRED)
 add_library(Tweny2Engine STATIC
     engine/core/Window.cpp
     engine/core/Game.cpp
+    engine/core/Node2D.cpp
     engine/graphics/Renderer.cpp
     engine/graphics/Texture.cpp
+    engine/graphics/Sprite2D.cpp
     engine/graphics/Animation.cpp
     engine/graphics/Tilemap.cpp
     engine/graphics/TilemapAsset.cpp

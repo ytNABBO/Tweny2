@@ -1,42 +1,63 @@
 #include <algorithm>
 #include <memory>
+#include <utility>
 #include <SDL2/SDL.h>
 #include "core/Game.h"
-#include "core/Scene.h"
+#include "core/Scene2D.h"
 
 constexpr int WINDOW_WIDTH = 800;
 constexpr int WINDOW_HEIGHT = 600;
 
-class StarterScene final : public Tweny2::Scene {
+class RectangleNode final : public Tweny2::Node2D {
 public:
-    StarterScene(Tweny2::Renderer& renderer, const Tweny2::Input& input)
-        : m_renderer(renderer), m_input(input) {}
+    RectangleNode(float width, float height, SDL_Color color)
+        : m_width(width), m_height(height), m_color(color) {}
 
-    void update(float deltaTime) override {
+protected:
+    void onDraw(SDL_Renderer* renderer, const Tweny2::Transform2D& transform) const override {
+        // The starter only translates its rectangles.
+        const SDL_FRect bounds{transform.position.x, transform.position.y, m_width, m_height};
+        SDL_SetRenderDrawColor(renderer, m_color.r, m_color.g, m_color.b, m_color.a);
+        SDL_RenderFillRectF(renderer, &bounds);
+    }
+
+private:
+    float m_width;
+    float m_height;
+    SDL_Color m_color;
+};
+
+class PlayerNode final : public Tweny2::Node2D {
+public:
+    PlayerNode(SDL_Renderer* renderer, const Tweny2::Input& input)
+        : m_renderer(renderer), m_input(input) {
+        localTransform().position = {(WINDOW_WIDTH - PLAYER_SIZE) / 2.0f, (WINDOW_HEIGHT - PLAYER_SIZE) / 2.0f};
+        addChild<RectangleNode>(PLAYER_SIZE, PLAYER_SIZE, SDL_Color{79, 205, 196, 255});
+        auto& stripe = addChild<RectangleNode>(16.0f, 6.0f, SDL_Color{22, 27, 38, 255});
+        // This position is relative to the player. The stripe follows its movement.
+        stripe.localTransform().position = {24.0f, 10.0f};
+    }
+
+protected:
+    void onUpdate(float deltaTime) override {
         const float distance = PLAYER_SPEED * deltaTime;
-        m_x += m_input.actionAxis("move_left", "move_right") * distance;
-        m_y += m_input.actionAxis("move_up", "move_down") * distance;
+        auto& position = localTransform().position;
+        position.x += m_input.actionAxis("move_left", "move_right") * distance;
+        position.y += m_input.actionAxis("move_up", "move_down") * distance;
 
         int width = WINDOW_WIDTH;
         int height = WINDOW_HEIGHT;
-        SDL_GetRendererOutputSize(m_renderer.get(), &width, &height);
-        m_x = std::clamp(m_x, 0.0f, std::max(0.0f, width - PLAYER_SIZE));
-        m_y = std::clamp(m_y, 0.0f, std::max(0.0f, height - PLAYER_SIZE));
-    }
-
-    void render() override {
-        m_renderer.setDrawColor(79, 205, 196);
-        m_renderer.fillRect(m_x, m_y, PLAYER_SIZE, PLAYER_SIZE);
+        SDL_GetRendererOutputSize(m_renderer, &width, &height);
+        position.x = std::clamp(position.x, 0.0f, std::max(0.0f, width - PLAYER_SIZE));
+        position.y = std::clamp(position.y, 0.0f, std::max(0.0f, height - PLAYER_SIZE));
     }
 
 private:
     static constexpr float PLAYER_SIZE = 48.0f;
     static constexpr float PLAYER_SPEED = 240.0f;
 
-    Tweny2::Renderer& m_renderer;
+    SDL_Renderer* m_renderer;
     const Tweny2::Input& m_input;
-    float m_x = (WINDOW_WIDTH - PLAYER_SIZE) / 2.0f;
-    float m_y = (WINDOW_HEIGHT - PLAYER_SIZE) / 2.0f;
 };
 
 class StarterGame final : public Tweny2::Game {
@@ -51,7 +72,10 @@ public:
         m_input.bindAction("move_right", SDL_SCANCODE_D);
         m_input.bindAction("move_up", SDL_SCANCODE_W);
         m_input.bindAction("move_down", SDL_SCANCODE_S);
-        setScene(std::make_unique<StarterScene>(m_renderer, m_input));
+
+        auto scene = std::make_unique<Tweny2::Scene2D>(m_renderer.get());
+        scene->root().addChild<PlayerNode>(m_renderer.get(), m_input);
+        setScene(std::move(scene));
         return true;
     }
 };

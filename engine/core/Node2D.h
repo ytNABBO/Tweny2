@@ -1,0 +1,74 @@
+#pragma once
+
+#include <SDL2/SDL.h>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace Tweny2 {
+    class Scene2D;
+
+    struct Transform2D {
+        SDL_FPoint position{0.0f, 0.0f};
+        float rotation = 0.0f; // Clockwise degrees in screen coordinates.
+        float scale = 1.0f; // Uniform on both axes.
+
+        SDL_FPoint transformPoint(SDL_FPoint point) const;
+    };
+
+    class Node2D {
+    public:
+        Node2D() = default;
+        virtual ~Node2D();
+        Node2D(const Node2D&) = delete;
+        Node2D& operator=(const Node2D&) = delete;
+        Node2D(Node2D&&) = delete;
+        Node2D& operator=(Node2D&&) = delete;
+
+        Transform2D& localTransform() { return m_transform; }
+        const Transform2D& localTransform() const { return m_transform; }
+        Transform2D worldTransform() const;
+
+        Node2D* parent() { return m_parent; }
+        const Node2D* parent() const { return m_parent; }
+
+        void setVisible(bool visible) { m_visible = visible; }
+        bool isVisible() const { return m_visible; }
+
+        // The parent owns the returned node. Tree changes belong between scene passes.
+        template<class T, class... Args>
+        T& addChild(Args&&... args) {
+            if (traversalActive()) {
+                throw std::logic_error("Cannot add a node during scene traversal");
+            }
+            auto child = std::make_unique<T>(std::forward<Args>(args)...);
+            auto& result = *child;
+            m_children.push_back(std::move(child));
+            static_cast<Node2D&>(result).m_parent = this;
+            return result;
+        }
+
+        // Destroys a direct child and its descendants. Returns false during a scene pass.
+        bool removeChild(Node2D& child);
+
+    protected:
+        virtual void onUpdate(float) {}
+        virtual void onDraw(SDL_Renderer*, const Transform2D&) const {}
+
+    private:
+        friend class Scene2D;
+
+        bool traversalActive() const;
+        void updateTree(float deltaTime);
+        void drawTree(SDL_Renderer* renderer, SDL_FPoint viewOffset) const;
+        void updateSubtree(float deltaTime);
+        void drawSubtree(SDL_Renderer* renderer, const Transform2D& parentTransform) const;
+
+        Node2D* m_parent = nullptr;
+        Transform2D m_transform;
+        bool m_visible = true;
+        mutable bool m_traversing = false;
+        std::vector<std::unique_ptr<Node2D>> m_children;
+    };
+}

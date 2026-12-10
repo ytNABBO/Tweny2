@@ -1,6 +1,6 @@
 # Tweny2
 
-Tweny2 is a C++17 engine for building 2D games on SDL2. It provides scenes, keyboard actions, texture caching, sprite animation, tilemaps, collision, and camera follow.
+Tweny2 is a C++17 engine for building 2D games on SDL2. It provides 2D scene trees, keyboard actions, texture caching, sprite animation, tilemaps, collision, and camera follow.
 
 ## Install build dependencies
 
@@ -27,7 +27,29 @@ cmake --build ../MyGame/build
 ../MyGame/build/MyGame
 ```
 
-Use `../MyGame/build/MyGame.exe` on Windows. The starter shows a rectangle that moves with **WASD**. Edit `../MyGame/main.cpp` to add your own scene behavior, controls, and drawing. The generated `CMakeLists.txt` links the game to `Tweny2::App`. If you move the engine checkout, reconfigure the game with `-DTWENY2_ROOT=/path/to/Tweny2`.
+Use `../MyGame/build/MyGame.exe` on Windows. The starter shows a player that moves with **WASD**. Its two rectangle nodes inherit their positions from the player node. Edit `../MyGame/main.cpp` to add your own scene behavior, controls, and drawing. The generated `CMakeLists.txt` links the game to `Tweny2::App`. If you move the engine checkout, reconfigure the game with `-DTWENY2_ROOT=/path/to/Tweny2`.
+
+## Build a 2D scene in C++
+
+Add nodes to a `Scene2D` root with `addChild<T>()`. Each parent owns its children and passes down its position, clockwise rotation in degrees, and uniform scale. Use `localTransform()` to edit the transform relative to the parent and `worldTransform()` to read the combined transform. `setViewOffset()` moves the viewport without changing world coordinates.
+
+You can add a `Sprite2D` with a texture from `AssetManager`. The sprite uses the full texture unless you select an atlas region with `setRegion()`. `setOrigin()` sets its pivot relative to the image's top-left corner. In your `Game` subclass after initialization, call `setScene()` to activate the tree.
+
+```cpp
+#include "core/Scene2D.h"
+#include "graphics/Sprite2D.h"
+
+// In your game's scene setup, after loading a texture into the asset cache.
+auto scene = std::make_unique<Tweny2::Scene2D>(m_renderer.get());
+auto& actor = scene->root().addChild<Tweny2::Node2D>();
+actor.localTransform().position = {120.0f, 80.0f};
+auto& sprite = actor.addChild<Tweny2::Sprite2D>(m_assets.getTexture("actor"));
+sprite.setRegion(SDL_Rect{0, 0, 32, 32});
+sprite.setOrigin({16.0f, 16.0f});
+setScene(std::move(scene));
+```
+
+Subclass `Node2D` and override `onUpdate()` for behavior or `onDraw()` for custom rendering. Parents update and draw before their children, and siblings run in insertion order. A hidden node hides its descendants during rendering and they continue to update. Add or remove children between scene passes, for example in a `Scene2D::update()` override before calling the base method.
 
 ## Edit a tilemap
 
@@ -81,6 +103,6 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ```
 
-Use `./build/Tweny2.exe` on Windows. In the sample, use **WASD** to move, walk through the east doorway to see the camera scroll, and press **Escape** to exit. CTest checks map loading, collision, and engine startup. The headless startup check skips when SDL cannot create an accelerated offscreen renderer.
+Use `./build/Tweny2.exe` on Windows. In the sample, use **WASD** to move, walk through the east doorway to see the camera scroll, and press **Escape** to exit. CTest checks map loading, collision, scene trees, sprite rendering, and engine startup. The headless startup check skips when SDL cannot create an accelerated offscreen renderer.
 
 Existing CMake projects can add Tweny2 with `add_subdirectory()` and link `Tweny2::App` for game executables or `Tweny2::Engine` for libraries. To build the engine on its own, configure the Tweny2 checkout with `-DTWENY2_BUILD_DEMO=OFF -DTWENY2_BUILD_EDITOR=OFF -DBUILD_TESTING=OFF`.

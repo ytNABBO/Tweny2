@@ -1,0 +1,183 @@
+#define SDL_MAIN_HANDLED
+#include "core/Scene2D.h"
+#include "graphics/Sprite2D.h"
+#include "graphics/Texture.h"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+    void require(bool condition, const char* message) {
+        if (!condition) {
+            throw std::runtime_error(message);
+        }
+    }
+
+    bool at(SDL_FPoint actual, float x, float y) {
+        return std::abs(actual.x - x) < 0.0001f && std::abs(actual.y - y) < 0.0001f;
+    }
+
+    struct DrawRecord {
+        int id;
+        Tweny2::Transform2D transform;
+    };
+
+    struct FrameLog {
+        std::vector<int> updates;
+        std::vector<DrawRecord> draws;
+    };
+
+    class ObservedNode final : public Tweny2::Node2D {
+    public:
+        ObservedNode(FrameLog& frame, int id) : m_frame(frame), m_id(id) {}
+
+    protected:
+        void onUpdate(float) override { m_frame.updates.push_back(m_id); }
+
+        void onDraw(SDL_Renderer*, const Tweny2::Transform2D& transform) const override {
+            m_frame.draws.push_back({m_id, transform});
+        }
+
+    private:
+        FrameLog& m_frame;
+        int m_id;
+    };
+
+    void testHierarchy(SDL_Renderer* renderer) {
+        FrameLog frame;
+        Tweny2::Scene2D scene(renderer);
+        scene.root().localTransform() = {{10, 20}, 90, 2};
+        auto& parent = scene.root().addChild<ObservedNode>(frame, 1);
+        parent.localTransform() = {{5, 2}, 90, 0.5f};
+        auto& child = parent.addChild<ObservedNode>(frame, 2);
+        child.localTransform().position = {4, 3};
+        scene.root().addChild<ObservedNode>(frame, 3);
+
+        require(child.parent() == &parent, "Expected the direct parent of the child");
+        require(at(child.worldTransform().position, 2, 27), "Expected inherited rotation, scale, and translation");
+        require(at(child.worldTransform().transformPoint({2, 1}), 0, 26), "Expected the composed world transform");
+        require(!scene.root().removeChild(child), "Removing a node requires its direct parent");
+
+        scene.setViewOffset({1, 7});
+        scene.update(0.01f);
+        scene.render();
+        require(frame.updates == std::vector<int>{1, 2, 3}, "Expected parent-first update order");
+        require(frame.draws.size() == 3 && frame.draws[0].id == 1 && frame.draws[1].id == 2 && frame.draws[2].id == 3,
+                "Expected parent-first draw order");
+        require(at(frame.draws[1].transform.position, 1, 20), "Expected camera offset only in screen coordinates");
+        require(at(child.worldTransform().position, 2, 27), "Rendering must preserve world coordinates");
+
+        frame = {};
+        parent.setVisible(false);
+        scene.update(0.01f);
+        scene.render();
+        require(frame.updates == std::vector<int>{1, 2, 3}, "Hidden nodes still update");
+        require(frame.draws.size() == 1 && frame.draws[0].id == 3, "A hidden parent hides its subtree");
+
+        frame = {};
+        require(scene.root().removeChild(parent), "Expected to remove a direct child and its subtree");
+        scene.update(0.01f);
+        require(frame.updates == std::vector<int>{3}, "A removed subtree must stop updating");
+    }
+
+    class MutationNode final : public Tweny2::Node2D {
+    public:
+        explicit MutationNode(Tweny2::Scene2D& scene) : m_scene(scene) {}
+
+    protected:
+        void onUpdate(float) override {
+            require(!parent()->removeChild(*this), "Traversal must protect a node while its callback runs");
+            bool rejected = false;
+            try {
+                m_scene.root().addChild<Tweny2::Node2D>();
+            } catch (const std::logic_error&) {
+                rejected = true;
+            }
+            require(rejected, "Adding a child from an update must preserve the traversed tree");
+        }
+
+    private:
+        Tweny2::Scene2D& m_scene;
+    };
+
+    void testMutation(SDL_Renderer* renderer) {
+        Tweny2::Scene2D scene(renderer);
+        auto& node = scene.root().addChild<MutationNode>(scene);
+        scene.update(0.01f);
+        require(scene.root().removeChild(node), "The tree must accept changes after a callback completes");
+    }
+
+    std::array<Uint8, 4> pixelAt(SDL_Renderer* renderer, int x, int y) {
+        const SDL_Rect region{x, y, 1, 1};
+        std::array<Uint8, 4> pixel{};
+        require(SDL_RenderReadPixels(renderer, &region, SDL_PIXELFORMAT_RGBA32, pixel.data(), 4) == 0,
+                "Unable to read a rendered pixel");
+        return pixel;
+    }
+
+    void testSprite(SDL_Renderer* renderer) {
+        const std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> atlas(
+            SDL_CreateRGBSurfaceWithFormat(0, 8, 4, 32, SDL_PIXELFORMAT_RGBA32), SDL_FreeSurface);
+        require(atlas != nullptr, "Unable to create the sprite fixture surface");
+        const SDL_Rect greenRegion{4, 0, 4, 4};
+        SDL_FillRect(atlas.get(), nullptr, SDL_MapRGB(atlas->format, 255, 0, 0));
+        SDL_FillRect(atlas.get(), &greenRegion, SDL_MapRGB(atlas->format, 0, 255, 0));
+        require(SDL_SaveBMP(atlas.get(), "scene-sprite.bmp") == 0, "Unable to write the sprite fixture");
+
+        Tweny2::Texture texture;
+        require(texture.load(renderer, "scene-sprite.bmp"), "Expected to load the sprite fixture");
+        Tweny2::Scene2D scene(renderer);
+        scene.setViewOffset({2, 3});
+        auto& parent = scene.root().addChild<Tweny2::Node2D>();
+        parent.localTransform() = {{32, 24}, 90, 2};
+        auto& sprite = parent.addChild<Tweny2::Sprite2D>(&texture);
+        sprite.localTransform().position = {3, 4};
+        sprite.setRegion(greenRegion);
+        sprite.setOrigin({1, 2});
+
+        const std::array<Uint8, 4> green{0, 255, 0, 255};
+        const std::array<Uint8, 4> black{0, 0, 0, 255};
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        scene.render();
+        require(pixelAt(renderer, 22, 31) == green, "Expected the rotated atlas region at the adjusted pivot");
+        require(pixelAt(renderer, 22, 23) == black, "Expected the background outside the rotated sprite");
+
+        sprite.localTransform().scale = -1;
+        SDL_RenderClear(renderer);
+        scene.render();
+        require(pixelAt(renderer, 22, 23) == green, "Expected negative scale to turn the sprite around its pivot");
+        require(pixelAt(renderer, 22, 31) == black, "Expected the previous sprite position to clear");
+        texture.destroy();
+    }
+}
+
+int main() {
+    SDL_SetMainReady();
+    if (SDL_Init(0) != 0) {
+        std::cerr << SDL_GetError() << '\n';
+        return 1;
+    }
+    int result = 0;
+    try {
+        const std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
+            SDL_CreateRGBSurfaceWithFormat(0, 64, 64, 32, SDL_PIXELFORMAT_RGBA32), SDL_FreeSurface);
+        require(surface != nullptr, SDL_GetError());
+        const std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
+            SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
+        require(renderer != nullptr, SDL_GetError());
+        testHierarchy(renderer.get());
+        testMutation(renderer.get());
+        testSprite(renderer.get());
+    } catch (const std::exception& error) {
+        std::cerr << "Scene test failed. " << error.what() << '\n';
+        result = 1;
+    }
+    SDL_Quit();
+    return result;
+}

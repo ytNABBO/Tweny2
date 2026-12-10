@@ -26,4 +26,20 @@ add_test(NAME Tweny2.Tilemap COMMAND Tweny2TilemapTests
     WORKING_DIRECTORY "${tilemap_fixtures}"
 )
 
+add_executable(Tweny2Scene2DTests Scene2DTests.cpp)
+target_link_libraries(Tweny2Scene2DTests PRIVATE Tweny2::Engine)
+if(WIN32)
+    add_custom_command(TARGET Tweny2Scene2DTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SDL2::SDL2>"
+        "$<TARGET_FILE:SDL2_image::SDL2_image>"
+        "$<TARGET_FILE_DIR:Tweny2Scene2DTests>"
+        VERBATIM
+    )
+endif()
+
+set(scene_fixtures "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/SceneFixtures")
+file(MAKE_DIRECTORY "${scene_fixtures}")
+add_test(NAME Tweny2.Scene2D COMMAND Tweny2Scene2DTests WORKING_DIRECTORY "${scene_fixtures}")
+
 add_subdirectory(Startup)
