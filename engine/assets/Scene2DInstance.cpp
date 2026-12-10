@@ -1,6 +1,7 @@
 #include "Scene2DAsset.h"
 #include "AssetManager.h"
 #include "graphics/Sprite2D.h"
+#include "graphics/Tilemap2D.h"
 
 namespace Tweny2 {
     namespace {
@@ -52,6 +53,14 @@ namespace Tweny2 {
                     sprite.setOrigin(data.sprite->origin);
                     sprite.setRegion(data.sprite->region);
                     instance = &sprite;
+                } else if (data.tilemapPath) {
+                    Tilemap map;
+                    if (!map.loadAsset(*data.tilemapPath, assets, renderer, error)) {
+                        error = "could not load tilemap '" + data.tilemapPath->u8string() + "' for node '" +
+                                data.name + "': " + error;
+                        return nullptr;
+                    }
+                    instance = &parent.addChild<Tilemap2D>(std::move(map));
                 } else {
                     instance = &parent.addChild<Node2D>();
                 }

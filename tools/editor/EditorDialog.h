@@ -6,7 +6,9 @@
 #include <string_view>
 
 namespace Tweny2Editor {
-    enum class FileDialogMode { New, Open, SaveAs, RenameMarker, OpenScene, SaveSceneAs, SceneTransform, SceneSprite };
+    enum class FileDialogMode {
+        New, Open, SaveAs, RenameMarker, OpenScene, SaveSceneAs, SceneTransform, SceneSprite, SceneTilemap
+    };
 
     struct FileDialogFields {
         std::string mapPath;

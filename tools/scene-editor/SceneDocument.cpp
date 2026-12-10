@@ -55,7 +55,8 @@ namespace Tweny2SceneEditor {
             const auto& before = first.transform;
             const auto& after = second.transform;
             return first.name == second.name && first.visible == second.visible && samePoint(before.position, after.position) &&
-                   before.rotation == after.rotation && before.scale == after.scale && sameSprite(first.sprite, second.sprite);
+                   before.rotation == after.rotation && before.scale == after.scale &&
+                   sameSprite(first.sprite, second.sprite) && first.tilemapPath == second.tilemapPath;
         }
     }
 
@@ -121,16 +122,14 @@ namespace Tweny2SceneEditor {
         return true;
     }
 
-    bool SceneDocument::addNode(std::optional<Tweny2::Scene2DSpriteData> sprite, std::string& error) {
+    bool SceneDocument::addNode(Tweny2::Scene2DNodeData node, std::string& error) {
         if (selected() && *selected() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             error = "The selected parent is outside the scene format's index range.";
             return false;
         }
-        const int parent = selected() ? static_cast<int>(*selected()) : -1;
-        Tweny2::Scene2DNodeData node;
-        node.parent = parent;
-        node.name = availableName(asset(), parent, sprite ? "Sprite" : "Node");
-        node.sprite = std::move(sprite);
+        node.parent = selected() ? static_cast<int>(*selected()) : -1;
+        const char* baseName = node.tilemapPath ? "Tilemap" : node.sprite ? "Sprite" : "Node";
+        node.name = availableName(asset(), node.parent, baseName);
 
         const auto index = asset().nodes.size();
         auto next = asset();

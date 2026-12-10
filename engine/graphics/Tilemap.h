@@ -12,6 +12,7 @@
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
     class AssetManager;
+    struct Transform2D;
 
     // Handles a tile map — loading, drawing, and collisions
     class Tilemap {
@@ -36,6 +37,9 @@ namespace Tweny2 {
             
             void draw(SDL_Renderer* renderer, float offsetX = 0.0f, float offsetY = 0.0f); // Draws the entire map to screen
 
+            // Draw the map with its top-left corner at the transform's position.
+            void drawTransformed(SDL_Renderer* renderer, const Transform2D& transform) const;
+
             // Set the positive tile IDs that block movement. The default is ID 2.
             // CSV and snapshot loads keep this selection. Native maps supply their own solid IDs.
             // An empty list disables tile collisions.
@@ -53,7 +57,7 @@ namespace Tweny2 {
             void applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols,
                                 std::vector<TilemapLayer> layers = {}, std::vector<TilemapMarker> markers = {});
             void drawLayer(const TilemapData& data, SDL_Renderer* renderer, SDL_Texture* texture,
-                           float offsetX, float offsetY) const;
+                           const Transform2D& transform) const;
 
             TilemapData m_map;
             std::vector<TilemapLayer> m_layers;

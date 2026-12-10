@@ -25,15 +25,17 @@ namespace Tweny2 {
         Transform2D transform;
         bool visible = true;
         std::optional<Scene2DSpriteData> sprite;
+        // A native tilemap reference. A node can have either a sprite or a tilemap.
+        std::optional<std::filesystem::path> tilemapPath = std::nullopt;
     };
 
     struct Scene2DAsset {
         std::vector<Scene2DNodeData> nodes;
 
-        // Relative textures are resolved from the scene's directory. A failed load preserves this asset.
+        // Relative textures and tilemaps are resolved from the scene's directory. A failed load preserves this asset.
         bool load(const std::filesystem::path& path, std::string& error);
 
-        // Relative texture paths supplied by the caller are relative to the working directory.
+        // Relative asset paths supplied by the caller are relative to the working directory.
         bool save(const std::filesystem::path& path, std::string& error,
                   AssetSaveMode mode = AssetSaveMode::Replace) const;
 

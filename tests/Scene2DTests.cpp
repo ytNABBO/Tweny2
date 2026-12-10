@@ -4,6 +4,8 @@
 #include "core/Scene2D.h"
 #include "graphics/Sprite2D.h"
 #include "graphics/Texture.h"
+#include "graphics/Tilemap2D.h"
+#include "graphics/TilemapAsset.h"
 
 #include <array>
 #include <cmath>
@@ -193,6 +195,7 @@ namespace {
         fs::remove(copy);
         require(asset.save(copy, error, Tweny2::AssetSaveMode::CreateNew), "Expected to save a new scene asset");
         const auto saved = readText(copy);
+        require(saved.find("TWENY2_SCENE 1\n") == 0, "Sprite-only scenes must retain version 1 compatibility");
         require(saved.find("\"../scene-sprite.bmp\"") != std::string::npos, "Expected a portable texture reference");
         require(!asset.save(copy, error, Tweny2::AssetSaveMode::CreateNew) && readText(copy) == saved,
                 "Creating a new scene must preserve an existing destination");
@@ -235,6 +238,91 @@ namespace {
         }
         assets.clear();
     }
+
+    void testTilemapScene(SDL_Renderer* renderer) {
+        const fs::path project = "tilemap project";
+        const auto mapPath = project / "maps" / "room map.tweny2map";
+        const auto scenePath = project / "scenes" / "room.tweny2scene";
+        fs::create_directories(mapPath.parent_path());
+        fs::create_directories(scenePath.parent_path());
+
+        std::string error;
+        Tweny2::TilemapData base;
+        require(base.create(3, 2, error), "Unable to create the base map fixture");
+        base.setTile(0, 0, 1);
+        base.setTile(1, 0, 1);
+        base.setTile(2, 0, 2);
+        Tweny2::TilemapData overlay;
+        require(overlay.create(3, 2, error), "Unable to create the overlay fixture");
+        overlay.setTile(1, 0, 2);
+        const Tweny2::TilemapSettings settings{"scene-sprite.bmp", 4, 2, {2}};
+        require(Tweny2::TilemapAsset::save(mapPath, base, settings, {{"Objects", overlay, true}},
+                                            {{"Player spawn", 1, 0}}, error),
+                "Unable to save the layered tilemap fixture");
+
+        Tweny2::Scene2DAsset asset;
+        Tweny2::Scene2DNodeData group;
+        group.name = "Level";
+        group.transform = {{32, 20}, 90, 2};
+        Tweny2::Scene2DNodeData mapNode;
+        mapNode.parent = 0;
+        mapNode.name = "Map";
+        mapNode.transform.position = {1, 2};
+        mapNode.tilemapPath = mapPath;
+        Tweny2::Scene2DNodeData sprite;
+        sprite.parent = 1;
+        sprite.name = "Actor";
+        sprite.transform.position = {8, 0};
+        sprite.sprite = Tweny2::Scene2DSpriteData{"scene-sprite.bmp", {}, SDL_Rect{0, 0, 4, 4}};
+        asset.nodes = {group, mapNode, sprite};
+
+        require(asset.save(scenePath, error), "Unable to save a scene with a tilemap node");
+        const auto saved = readText(scenePath);
+        require(saved.find("TWENY2_SCENE 2\n") == 0 &&
+                saved.find("tilemap 0 \"Map\" 1 2 0 1 1 \"../maps/room map.tweny2map\"") != std::string::npos,
+                "Expected a version 2 scene with a portable map reference");
+        require(asset.load(scenePath, error) && asset.nodes[1].tilemapPath == fs::canonical(mapPath),
+                "Expected the map reference to resolve from the saved scene directory");
+        auto invalid = asset;
+        invalid.nodes[1].sprite = sprite.sprite;
+        require(!invalid.validate(error), "A node must have only one drawable asset");
+        const auto badPath = scenePath.parent_path() / "bad scene.tweny2scene";
+        std::ofstream(badPath) << "TWENY2_SCENE 1\ntilemap -1 \"Map\" 0 0 0 1 1 \"../maps/room map.tweny2map\"\n";
+        require(!asset.load(badPath, error) && error.find("line 2") != std::string::npos && asset.nodes.size() == 3,
+                "A tilemap record in a version 1 scene must fail without replacing the asset");
+
+        Tweny2::AssetManager assets;
+        auto scene = asset.instantiate(assets, renderer, error);
+        require(scene != nullptr, "Unable to instantiate a scene with a layered tilemap");
+        auto* groupInstance = scene->root().findChild("Level");
+        auto* map = groupInstance ? dynamic_cast<Tweny2::Tilemap2D*>(groupInstance->findChild("Map")) : nullptr;
+        require(map && map->findChild("Actor"), "Expected a named tilemap node that can parent sprites");
+        const auto marker = map->markerPosition("Player spawn");
+        require(marker && at(*marker, 24, 34), "Expected the tilemap marker to use the node's world transform");
+        require(!map->markerPosition("Missing"), "Unknown tilemap markers must return no position");
+        require(map->tilemap().collides(5, 1, 1, 1) && map->tilemap().collides(9, 1, 1, 1) &&
+                !map->tilemap().collides(1, 1, 1, 1), "Expected base and overlay solids in map-local coordinates");
+
+        const std::array<Uint8, 4> red{255, 0, 0, 255};
+        const std::array<Uint8, 4> green{0, 255, 0, 255};
+        const std::array<Uint8, 4> black{0, 0, 0, 255};
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        scene->setViewOffset({2, 3});
+        SDL_RenderClear(renderer);
+        scene->render();
+        require(pixelAt(renderer, 22, 23) == red && pixelAt(renderer, 22, 31) == green &&
+                pixelAt(renderer, 22, 39) == red && pixelAt(renderer, 30, 23) == black,
+                "Expected the transformed map base, overlay, and child sprite in draw order");
+        map->setVisible(false);
+        SDL_RenderClear(renderer);
+        scene->render();
+        require(pixelAt(renderer, 22, 23) == black && pixelAt(renderer, 22, 39) == black,
+                "Hiding a map node must also hide its child sprite");
+
+        asset.nodes[1].tilemapPath = mapPath.parent_path() / "missing map.tweny2map";
+        require(!asset.instantiate(assets, renderer, error) && error.find("Map") != std::string::npos,
+                "Scene instantiation must identify the node with a missing tilemap");
+    }
 }
 
 int main() {
@@ -255,6 +343,7 @@ int main() {
         testMutation(renderer.get());
         testSprite(renderer.get());
         testSceneAsset(renderer.get());
+        testTilemapScene(renderer.get());
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;

@@ -15,7 +15,8 @@ namespace Tweny2SceneEditor {
     class SceneDocument;
 
     enum class SceneAction {
-        New, Open, Save, SaveAs, Undo, Redo, AddNode, AddSprite, Remove, Transform, Sprite, ToggleVisible, Count
+        New, Open, Save, SaveAs, Undo, Redo, AddNode, AddSprite, AddTilemap, Remove, Transform, EditAsset,
+        ToggleVisible, Count
     };
 
     struct SceneLayout {

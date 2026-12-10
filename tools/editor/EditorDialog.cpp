@@ -86,6 +86,8 @@ namespace Tweny2Editor {
                     return {SCENE_PATH_FIELDS, 1, "SAVE SCENE AS", "SAVE AS", "Ctrl+V paste   Esc cancel"};
                 case FileDialogMode::SceneTransform: return {SCENE_TRANSFORM_FIELDS, 5, "NODE TRANSFORM", "APPLY"};
                 case FileDialogMode::SceneSprite: return {SCENE_SPRITE_FIELDS, 4, "SPRITE PROPERTIES", "APPLY"};
+                case FileDialogMode::SceneTilemap:
+                    return {MAP_FIELDS, 1, "TILEMAP REFERENCE", "APPLY", "Use a .tweny2map file   Ctrl+V paste   Esc cancel"};
             }
             return {MAP_FIELDS, 1, "", ""};
         }

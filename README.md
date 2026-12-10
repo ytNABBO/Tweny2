@@ -57,6 +57,8 @@ Build the Tweny2 checkout and launch `./build/Tweny2SceneEditor`. Open an existi
 
 Select **Scene root** or the parent you want in the **Hierarchy**, then choose **+ Node** or **+ Sprite**. A node groups its children so they move, rotate, and scale together. For a sprite, choose an image path and optionally enter a pivot and an atlas region in the order X, Y, width, height. Relative image paths start at the current scene's directory, or the working directory for a new scene.
 
+Choose **+ Map** or press **Ctrl+M** to add an existing `.tweny2map` under the selected parent. You can also drop the file into the editor. Relative paths work the same way as they do for sprites. The map's layers draw together from its top-left corner, which is the node's origin. Use **Edit Map** to change the reference. Paint tiles in `Tweny2Editor`, save the map there, then press **R** in the scene editor to reload the referenced assets while keeping your scene edits.
+
 Select a node and drag its teal handle in the canvas to move it. **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree. Middle-drag to pan and press **Home** to reset the view.
 
 Press **Ctrl+S** to save, **Ctrl+Shift+S** to save a copy, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. Use **Delete** or **-** in the hierarchy to remove the selected node and its descendants. The saved scene can be opened in the preview or instantiated by your game's code.
@@ -71,7 +73,9 @@ node -1 "Player" 160 120 0 1 1
 sprite 0 "Player image" 0 0 0 1 1 "assets/player_walk.png" 32 48 0 0 64 96
 ```
 
-The first value after `node` or `sprite` is the parent index. Use `-1` for the scene root or the zero-based index of an earlier node record. Names are quoted and unique among siblings. The five values after the name are local X, local Y, clockwise rotation in degrees, uniform scale, and visibility (`1` or `0`). For a sprite, add a quoted texture path, the pivot X and Y in image pixels, and an optional X, Y, width, and height to crop an atlas region. Relative texture paths start at the scene file's directory. The format accepts blank lines and lines beginning with `#` after the header.
+The first value after `node`, `sprite`, or `tilemap` is the parent index. Use `-1` for the scene root or the zero-based index of an earlier node record. Names are quoted and unique among siblings. The five values after the name are local X, local Y, clockwise rotation in degrees, uniform scale, and visibility (`1` or `0`). For a sprite, add a quoted texture path, the pivot X and Y in image pixels, and an optional X, Y, width, and height to crop an atlas region. Relative texture paths start at the scene file's directory. The format accepts blank lines and lines beginning with `#` after the header.
+
+Scenes with maps use the `TWENY2_SCENE 2` header. A `tilemap` record uses the same parent, name, and transform fields, followed by a quoted path to the native map file. For example, `tilemap -1 "Level" 0 0 0 1 1 "maps/level.tweny2map"` adds a map at the scene origin. Keep the scene, maps, and their tilesets in the same relative locations when moving the project.
 
 Open the scene in the desktop preview. Pan with the arrow keys, press **Home** to reset the view, and press **R** to reload after editing the file. **Escape** closes the preview.
 
@@ -101,7 +105,7 @@ if (auto* player = scene->root().findChild("Player")) {
 setScene(std::move(scene));
 ```
 
-Use `Scene2DAsset::save()` to write edited asset data from C++. It stores textures relative to the destination file when possible.
+Use `Scene2DAsset::save()` to write edited asset data from C++. It stores texture and tilemap paths relative to the destination file when possible. A scene's tilemap node is a `Tilemap2D` (include `graphics/Tilemap2D.h`). Call its `markerPosition()` for a marker in world pixels, or use `tilemap().collides()` with a rectangle in map-local pixels. The linked map supplies its layers, solid tile settings, and markers.
 
 ## Edit a tilemap
 

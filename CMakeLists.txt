@@ -20,6 +20,7 @@ add_library(Tweny2Engine STATIC
     engine/graphics/Sprite2D.cpp
     engine/graphics/Animation.cpp
     engine/graphics/Tilemap.cpp
+    engine/graphics/Tilemap2D.cpp
     engine/graphics/TilemapAsset.cpp
     engine/graphics/TilemapData.cpp
     engine/graphics/Camera.cpp

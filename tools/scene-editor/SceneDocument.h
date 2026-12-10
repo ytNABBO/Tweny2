@@ -23,7 +23,7 @@ namespace Tweny2SceneEditor {
         bool open(const std::filesystem::path& path, std::string& error);
         bool save(const std::filesystem::path& path, Tweny2::AssetSaveMode mode, std::string& error);
 
-        bool addNode(std::optional<Tweny2::Scene2DSpriteData> sprite, std::string& error);
+        bool addNode(Tweny2::Scene2DNodeData node, std::string& error);
         bool editSelected(Tweny2::Scene2DNodeData node, std::string& error);
         bool removeSelected();
         bool undo();

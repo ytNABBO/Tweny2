@@ -1,6 +1,7 @@
 #include "Tilemap.h"
 #include "TilemapAsset.h"
 #include "../assets/AssetManager.h"
+#include "../core/Node2D.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -182,49 +183,109 @@ namespace Tweny2 {
     }
 
     void Tilemap::draw(SDL_Renderer* renderer, float offsetX, float offsetY) {
+        drawTransformed(renderer, Transform2D{{-offsetX, -offsetY}});
+    }
+
+    void Tilemap::drawTransformed(SDL_Renderer* renderer, const Transform2D& transform) const {
         SDL_Texture* texture = m_tileset ? m_tileset->getSDLTexture() : nullptr;
-        if (!renderer || !texture) {
+        const float tileSize = m_tileSize * std::abs(transform.scale);
+        if (!renderer || !texture || tileSize <= 0.0f || !std::isfinite(tileSize) ||
+            !std::isfinite(transform.position.x) || !std::isfinite(transform.position.y) ||
+            !std::isfinite(transform.rotation)) {
             return;
         }
 
-        drawLayer(m_map, renderer, texture, offsetX, offsetY);
+        drawLayer(m_map, renderer, texture, transform);
         for (const auto& layer : m_layers) {
-            drawLayer(layer.data, renderer, texture, offsetX, offsetY);
+            drawLayer(layer.data, renderer, texture, transform);
         }
     }
 
     void Tilemap::drawLayer(const TilemapData& data, SDL_Renderer* renderer, SDL_Texture* texture,
-                            float offsetX, float offsetY) const {
+                            const Transform2D& transform) const {
+        const float tileSize = static_cast<float>(m_tileSize);
+        const float scaledTileSize = tileSize * std::abs(transform.scale);
+        const Transform2D basis{{}, transform.rotation, transform.scale};
+        const SDL_FPoint across = basis.transformPoint({tileSize, 0.0f});
+        const SDL_FPoint down = basis.transformPoint({0.0f, tileSize});
+        const auto point = [&](int column, int row) {
+            return SDL_FPoint{(transform.position.x + row * down.x) + column * across.x,
+                              (transform.position.y + row * down.y) + column * across.y};
+        };
+        float renderScaleX = 1.0f;
+        float renderScaleY = 1.0f;
+        SDL_RenderGetScale(renderer, &renderScaleX, &renderScaleY);
+        const auto drawablePoint = [&](SDL_FPoint position) {
+            // Leave room for viewport offsets and fixed-point edge arithmetic in software SDL.
+            constexpr double coordinateLimit = std::numeric_limits<int>::max() / 8.0;
+            return std::abs(static_cast<double>(position.x) * renderScaleX) < coordinateLimit &&
+                   std::abs(static_cast<double>(position.y) * renderScaleY) < coordinateLimit;
+        };
+        const SDL_FPoint tileOrigin{};
+        const double rotation = std::fmod(static_cast<double>(transform.rotation), 360.0);
+        const double drawRotation = rotation + (transform.scale < 0.0f ? 180.0 : 0.0);
+        const bool transformed = rotation != 0.0 || transform.scale != 1.0f;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        SDL_Color color{255, 255, 255, 255};
+        if (transformed) {
+            SDL_GetTextureColorMod(texture, &color.r, &color.g, &color.b);
+            SDL_GetTextureAlphaMod(texture, &color.a);
+        }
+        const float textureWidth = static_cast<float>(m_tileset->getWidth());
+        const float textureHeight = static_cast<float>(m_tileset->getHeight());
+        const auto textureCoordinate = [](int pixel, float extent) {
+            // SDL's software renderer truncates UVs when converting back to atlas pixels.
+            return std::nextafter(pixel / extent, 1.0f);
+        };
+#endif
+
         for (int row = 0; row < data.rows(); row++) {
             for (int col = 0; col < data.columns(); col++) {
-                int tileID = data.tileAt(col, row);
-                
-                // Skip empty tiles
+                const int tileID = data.tileAt(col, row);
                 if (tileID == 0) {
                     continue;
                 }
 
-                // Calculate the tile's position in the tileset
-                int tilesetRow = (tileID - 1) / m_tilesetCols; // Subtract 1 because tile IDs start at 1
-                int tilesetCol = (tileID - 1) % m_tilesetCols;
-
-                // srcRect — region of the tileset for this tile ID
-                SDL_Rect srcRect = {
-                    tilesetCol * m_tileSize,
-                    tilesetRow * m_tileSize,
-                    m_tileSize,
-                    m_tileSize
-                };
-
-                // dstRect — screen position with the camera offset applied
-                SDL_FRect dstRect = {
-                    (float)(col * m_tileSize) - offsetX,
-                    (float)(row * m_tileSize) - offsetY,
-                    (float)m_tileSize,
-                    (float)m_tileSize
-                };
-
-                SDL_RenderCopyF(renderer, texture, &srcRect, &dstRect);
+                const int tilesetRow = (tileID - 1) / m_tilesetCols;
+                const int tilesetCol = (tileID - 1) % m_tilesetCols;
+                const SDL_Rect source{tilesetCol * m_tileSize, tilesetRow * m_tileSize, m_tileSize, m_tileSize};
+                const SDL_FPoint topLeft = point(col, row);
+                const SDL_FPoint bottomRight = point(col + 1, row + 1);
+                if (!drawablePoint(topLeft) || !drawablePoint(bottomRight)) {
+                    continue;
+                }
+                if (transformed) {
+                    const SDL_FPoint topRight = point(col + 1, row);
+                    const SDL_FPoint bottomLeft = point(col, row + 1);
+                    if (!drawablePoint(topRight) || !drawablePoint(bottomLeft)) {
+                        continue;
+                    }
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+                    const float u0 = textureCoordinate(source.x, textureWidth);
+                    const float v0 = textureCoordinate(source.y, textureHeight);
+                    const float u1 = textureCoordinate(source.x + source.w, textureWidth);
+                    const float v1 = textureCoordinate(source.y + source.h, textureHeight);
+                    const SDL_Vertex vertices[]{
+                        {topLeft, color, {u0, v0}},
+                        {topRight, color, {u1, v0}},
+                        {bottomRight, color, {u1, v1}},
+                        {bottomLeft, color, {u0, v1}},
+                    };
+                    constexpr int triangles[]{0, 1, 2, 0, 2, 3};
+                    // Submit separately so SDL's software renderer keeps shared tile edges
+                    // instead of rounding each axis-aligned quad's destination independently.
+                    if (SDL_RenderGeometry(renderer, texture, vertices, 4, triangles, 3) == 0) {
+                        SDL_RenderGeometry(renderer, texture, vertices, 4, triangles + 3, 3);
+                        continue;
+                    }
+#endif
+                }
+                const SDL_FRect destination{topLeft.x, topLeft.y, scaledTileSize, scaledTileSize};
+                if (drawRotation == 0.0) {
+                    SDL_RenderCopyF(renderer, texture, &source, &destination);
+                } else {
+                    SDL_RenderCopyExF(renderer, texture, &source, &destination, drawRotation, &tileOrigin, SDL_FLIP_NONE);
+                }
             }
         }
     }

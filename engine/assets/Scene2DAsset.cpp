@@ -1,5 +1,6 @@
 #include "Scene2DAsset.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -14,7 +15,8 @@
 namespace Tweny2 {
     namespace {
         constexpr std::string_view FORMAT = "TWENY2_SCENE";
-        constexpr std::string_view VERSION = "1";
+        constexpr std::string_view BASE_VERSION = "1";
+        constexpr std::string_view TILEMAP_VERSION = "2";
         constexpr int MAX_DEPTH = 256;
 
         bool validText(std::string_view text) {
@@ -73,11 +75,16 @@ namespace Tweny2 {
             return true;
         }
 
-        bool readNode(std::istringstream& line, Scene2DNodeData& node, std::string& error) {
+        bool readNode(std::istringstream& line, bool allowTilemaps, Scene2DNodeData& node, std::string& error) {
             std::string kind;
             line >> kind;
-            if (kind != "node" && kind != "sprite") {
-                error = "expected a 'node' or 'sprite' declaration";
+            if (kind == "tilemap" && !allowTilemaps) {
+                error = "tilemap nodes require scene version 2";
+                return false;
+            }
+            if (kind != "node" && kind != "sprite" && kind != "tilemap") {
+                error = allowTilemaps ? "expected a 'node', 'sprite', or 'tilemap' declaration" :
+                                        "expected a 'node' or 'sprite' declaration";
                 return false;
             }
             auto& transform = node.transform;
@@ -92,6 +99,15 @@ namespace Tweny2 {
             node.visible = visible == "1";
             if (kind == "sprite") {
                 return readSprite(line, node.sprite.emplace(), error);
+            }
+            if (kind == "tilemap") {
+                std::string filename;
+                if (!readQuoted(line, filename) || !validText(filename) || !atLineEnd(line)) {
+                    error = "expected a quoted tilemap filename on one line";
+                    return false;
+                }
+                node.tilemapPath = std::filesystem::u8path(filename);
+                return true;
             }
             if (!atLineEnd(line)) {
                 error = "unexpected data after the node declaration";
@@ -148,7 +164,15 @@ namespace Tweny2 {
                     error = "node transforms must be finite";
                     return false;
                 }
+                if (node.sprite && node.tilemapPath) {
+                    error = "a node can reference only one sprite or tilemap";
+                    return false;
+                }
                 if (node.sprite && !validateSprite(*node.sprite, error)) {
+                    return false;
+                }
+                if (node.tilemapPath && !validFilename(*node.tilemapPath)) {
+                    error = "expected a tilemap filename on one line without null bytes";
                     return false;
                 }
                 m_depths.push_back(depth);
@@ -162,6 +186,31 @@ namespace Tweny2 {
 
         std::string location(const std::filesystem::path& path, std::size_t lineNumber) {
             return " at line " + std::to_string(lineNumber) + " in '" + path.u8string() + "'";
+        }
+
+        bool resolveReference(std::filesystem::path& path, const std::filesystem::path& directory,
+                              std::string_view kind, std::string& error) {
+            std::error_code fileError;
+            auto resolved = std::filesystem::weakly_canonical(directory / path, fileError);
+            if (fileError || !resolved.is_absolute() || !validFilename(resolved)) {
+                error = "could not resolve " + std::string(kind) + " '" + path.u8string() + "'";
+                return false;
+            }
+            path = std::move(resolved);
+            return true;
+        }
+
+        bool writeReference(std::ostream& data, const std::filesystem::path& path,
+                            const std::filesystem::path& directory, std::string_view kind, std::string& error) {
+            const auto absolute = std::filesystem::weakly_canonical(std::filesystem::absolute(path));
+            const auto relative = absolute.lexically_relative(directory);
+            const auto& reference = relative.empty() ? absolute : relative;
+            if (!validFilename(reference)) {
+                error = "could not encode " + std::string(kind) + " filename '" + path.u8string() + "'";
+                return false;
+            }
+            data << ' ' << std::quoted(reference.generic_u8string());
+            return true;
         }
     }
 
@@ -204,10 +253,13 @@ namespace Tweny2 {
             std::string version;
             std::getline(file, text);
             line.str(text);
-            if (!(line >> format >> version) || format != FORMAT || version != VERSION || !atLineEnd(line)) {
-                error = "expected 'TWENY2_SCENE 1'" + location(path, 1);
+            if (!(line >> format >> version) || format != FORMAT ||
+                (version != BASE_VERSION && version != TILEMAP_VERSION) || !atLineEnd(line)) {
+                error = "expected 'TWENY2_SCENE 1' or 'TWENY2_SCENE 2'" + location(path, 1);
                 return false;
             }
+            const auto directory = source.parent_path();
+            const bool allowTilemaps = version == TILEMAP_VERSION;
 
             Scene2DAsset next;
             TreeValidation tree;
@@ -221,18 +273,11 @@ namespace Tweny2 {
                 line.clear();
                 line.str(text);
                 Scene2DNodeData node;
-                if (!readNode(line, node, error) || !tree.addNode(node, error)) {
+                if (!readNode(line, allowTilemaps, node, error) || !tree.addNode(node, error) ||
+                    (node.sprite && !resolveReference(node.sprite->texturePath, directory, "texture", error)) ||
+                    (node.tilemapPath && !resolveReference(*node.tilemapPath, directory, "tilemap", error))) {
                     error += location(path, lineNumber);
                     return false;
-                }
-                if (node.sprite) {
-                    auto& texture = node.sprite->texturePath;
-                    auto resolved = std::filesystem::weakly_canonical(source.parent_path() / texture, fileError);
-                    if (fileError || !resolved.is_absolute() || !validFilename(resolved)) {
-                        error = "could not resolve texture '" + texture.u8string() + "'" + location(path, lineNumber);
-                        return false;
-                    }
-                    texture = std::move(resolved);
                 }
                 next.nodes.push_back(std::move(node));
             }
@@ -260,28 +305,32 @@ namespace Tweny2 {
             }
             const auto destination = std::filesystem::absolute(path);
             const auto directory = std::filesystem::weakly_canonical(destination.parent_path());
+            const bool hasTilemaps = std::any_of(nodes.begin(), nodes.end(), [](const Scene2DNodeData& node) {
+                return node.tilemapPath.has_value();
+            });
             std::ostringstream data;
             data.imbue(std::locale::classic());
-            data << FORMAT << ' ' << VERSION << '\n' << std::setprecision(std::numeric_limits<float>::max_digits10);
+            data << FORMAT << ' ' << (hasTilemaps ? TILEMAP_VERSION : BASE_VERSION) << '\n'
+                 << std::setprecision(std::numeric_limits<float>::max_digits10);
             for (const auto& node : nodes) {
                 const auto& transform = node.transform;
-                data << (node.sprite ? "sprite " : "node ") << node.parent << ' ' << std::quoted(node.name) << ' '
+                const char* kind = node.sprite ? "sprite" : node.tilemapPath ? "tilemap" : "node";
+                data << kind << ' ' << node.parent << ' ' << std::quoted(node.name) << ' '
                      << transform.position.x << ' ' << transform.position.y << ' ' << transform.rotation << ' '
                      << transform.scale << ' ' << (node.visible ? '1' : '0');
                 if (node.sprite) {
                     const auto& sprite = *node.sprite;
-                    const auto texture = std::filesystem::weakly_canonical(std::filesystem::absolute(sprite.texturePath));
-                    const auto relative = texture.lexically_relative(directory);
-                    const auto& reference = relative.empty() ? texture : relative;
-                    if (!validFilename(reference)) {
-                        error = "could not encode texture filename '" + sprite.texturePath.u8string() + "'";
+                    if (!writeReference(data, sprite.texturePath, directory, "texture", error)) {
                         return false;
                     }
-                    data << ' ' << std::quoted(reference.generic_u8string()) << ' ' << sprite.origin.x << ' ' << sprite.origin.y;
+                    data << ' ' << sprite.origin.x << ' ' << sprite.origin.y;
                     if (sprite.region) {
                         const auto& region = *sprite.region;
                         data << ' ' << region.x << ' ' << region.y << ' ' << region.w << ' ' << region.h;
                     }
+                }
+                if (node.tilemapPath && !writeReference(data, *node.tilemapPath, directory, "tilemap", error)) {
+                    return false;
                 }
                 data << '\n';
             }
