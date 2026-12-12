@@ -53,6 +53,8 @@ namespace Tweny2 {
             
             int getHeightPixels() const { return m_map.rows() * m_tileSize; } // Returns map height in px
 
+            int getTileSize() const { return m_tileSize; }
+
         private:
             void applyLoadedMap(TilemapData data, Texture* tileset, int tileSize, int tilesetCols,
                                 std::vector<TilemapLayer> layers = {}, std::vector<TilemapMarker> markers = {});

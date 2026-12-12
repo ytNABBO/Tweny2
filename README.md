@@ -63,6 +63,8 @@ Select a node and drag its teal handle in the canvas to move it. **Edit Transfor
 
 Use **Up** and **Down** in the **Hierarchy** to change where a branch draws among its siblings. Branches lower in the list draw later, so you can put a map behind a sprite by moving the map up. Choose **Parent** and click another node or **Scene root** to move the selected branch there. The branch keeps its position, rotation, and scale on the canvas and goes after the new parent's existing children. Press **Escape** to cancel parent selection. You can also use **Alt+Up**, **Alt+Down**, and **Alt+P**.
 
+Select a visible tilemap and choose **Play** or press **F5** to test movement through it in the assembled scene, including unsaved scene edits. The player starts at the map's `Player spawn` marker if it is walkable, or near the center on a walkable tile. Move with **WASD** or the arrow keys. The camera follows the player, and the selected map supplies the boundaries and solid layers. Press **Escape**, **F5**, or **Stop** to return to the editor view.
+
 Press **Ctrl+S** to save, **Ctrl+Shift+S** to save a copy, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. Use **Delete** or **-** in the hierarchy to remove the selected node and its descendants. The saved scene can be opened in the preview or instantiated by your game's code.
 
 ## Save and preview a 2D scene

@@ -7,6 +7,7 @@
 #include "graphics/Tilemap2D.h"
 #include "graphics/TilemapAsset.h"
 #include "../tools/scene-editor/SceneDocument.h"
+#include "../tools/scene-editor/ScenePlaytest.h"
 
 #include <array>
 #include <cmath>
@@ -241,6 +242,36 @@ namespace {
         assets.clear();
     }
 
+    void testScenePlaytest(Tweny2::Tilemap2D& map) {
+        Tweny2SceneEditor::ScenePlaytest playtest;
+        std::string error;
+        require(!playtest.start(map, error), "Playtest must reject a hidden tilemap");
+        map.setVisible(true);
+        require(playtest.start(map, error), "Expected to start playtest on the visible tilemap");
+        const SDL_Rect canvas{0, 0, 64, 64};
+        const auto spawn = playtest.viewOffset(canvas);
+        const auto marker = map.markerPosition("Player spawn");
+        require(marker && at(spawn, marker->x - 32, marker->y - 32),
+                "Playtest should center the scene on the walkable spawn marker");
+
+        for (int step = 0; step < 24; ++step) {
+            playtest.step(0, 1, 0.02f);
+        }
+        const auto blocked = playtest.viewOffset(canvas);
+        require(std::abs(blocked.x - spawn.x) < 0.001f && blocked.y > spawn.y && blocked.y < spawn.y + 1.6f,
+                "Down must move along the rotated map's local X until the overlay blocks the player");
+
+        for (int step = 0; step < 24; ++step) {
+            playtest.step(-1, 0, 0.02f);
+        }
+        for (int step = 0; step < 24; ++step) {
+            playtest.step(0, 1, 0.02f);
+        }
+        const auto around = playtest.viewOffset(canvas);
+        require(around.x < blocked.x - 7 && around.y > blocked.y + 8,
+                "The player must be able to move past the rotated wall on walkable tiles");
+    }
+
     void testTilemapScene(SDL_Renderer* renderer) {
         const fs::path project = "tilemap project";
         const auto mapPath = project / "maps" / "room map.tweny2map";
@@ -259,7 +290,7 @@ namespace {
         overlay.setTile(1, 0, 2);
         const Tweny2::TilemapSettings settings{"scene-sprite.bmp", 4, 2, {2}};
         require(Tweny2::TilemapAsset::save(mapPath, base, settings, {{"Objects", overlay, true}},
-                                            {{"Player spawn", 1, 0}}, error),
+                                            {{"Player spawn", 0, 0}}, error),
                 "Unable to save the layered tilemap fixture");
 
         Tweny2::Scene2DAsset asset;
@@ -300,7 +331,7 @@ namespace {
         auto* map = groupInstance ? dynamic_cast<Tweny2::Tilemap2D*>(groupInstance->findChild("Map")) : nullptr;
         require(map && map->findChild("Actor"), "Expected a named tilemap node that can parent sprites");
         const auto marker = map->markerPosition("Player spawn");
-        require(marker && at(*marker, 24, 34), "Expected the tilemap marker to use the node's world transform");
+        require(marker && at(*marker, 24, 26), "Expected the tilemap marker to use the node's world transform");
         require(!map->markerPosition("Missing"), "Unknown tilemap markers must return no position");
         require(map->tilemap().collides(5, 1, 1, 1) && map->tilemap().collides(9, 1, 1, 1) &&
                 !map->tilemap().collides(1, 1, 1, 1), "Expected base and overlay solids in map-local coordinates");
@@ -320,6 +351,7 @@ namespace {
         scene->render();
         require(pixelAt(renderer, 22, 23) == black && pixelAt(renderer, 22, 39) == black,
                 "Hiding a map node must also hide its child sprite");
+        testScenePlaytest(*map);
 
         asset.nodes[1].tilemapPath = mapPath.parent_path() / "missing map.tweny2map";
         require(!asset.instantiate(assets, renderer, error) && error.find("Map") != std::string::npos,

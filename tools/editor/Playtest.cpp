@@ -19,29 +19,28 @@ namespace Tweny2Editor {
                     static_cast<float>(tile.y * tileSize) + inset, size, size};
         }
 
-        SDL_Point findSpawn(const Tweny2::TilemapData& map, const Tweny2::Tilemap& collisionMap, int tileSize,
-                            SDL_Point preferred) {
+        SDL_Point findSpawn(const Tweny2::Tilemap& map, SDL_Point dimensions, SDL_Point preferred) {
             const auto walkable = [&](SDL_Point tile) {
-                const auto body = bodyAt(tile, tileSize);
-                return !collisionMap.collides(body.x, body.y, body.w, body.h);
+                const auto body = bodyAt(tile, map.getTileSize());
+                return !map.collides(body.x, body.y, body.w, body.h);
             };
-            if (preferred.x >= 0 && preferred.x < map.columns() &&
-                preferred.y >= 0 && preferred.y < map.rows() && walkable(preferred)) {
+            if (preferred.x >= 0 && preferred.x < dimensions.x &&
+                preferred.y >= 0 && preferred.y < dimensions.y && walkable(preferred)) {
                 return preferred;
             }
 
-            const SDL_Point center{(map.columns() - 1) / 2, (map.rows() - 1) / 2};
+            const SDL_Point center{(dimensions.x - 1) / 2, (dimensions.y - 1) / 2};
             if (walkable(center)) {
                 return center;
             }
 
-            const double centerX = (map.columns() - 1) * 0.5;
-            const double centerY = (map.rows() - 1) * 0.5;
+            const double centerX = (dimensions.x - 1) * 0.5;
+            const double centerY = (dimensions.y - 1) * 0.5;
             double nearestDistance = std::numeric_limits<double>::infinity();
             SDL_Point nearest{-1, -1};
-            for (int row = 0; row < map.rows(); ++row) {
+            for (int row = 0; row < dimensions.y; ++row) {
                 const double dy = row - centerY;
-                for (int column = 0; column < map.columns(); ++column) {
+                for (int column = 0; column < dimensions.x; ++column) {
                     const double dx = column - centerX;
                     const double distance = dx * dx + dy * dy;
                     if (distance < nearestDistance && walkable({column, row})) {
@@ -51,6 +50,10 @@ namespace Tweny2Editor {
                 }
             }
             return nearest;
+        }
+
+        float frameDelta(float deltaTime) {
+            return std::isfinite(deltaTime) && deltaTime > 0.0f ? std::min(deltaTime, MAX_DELTA_TIME) : 0.0f;
         }
 
         int visibleWorldPixels(int canvasPixels, int worldPixels, float zoom) {
@@ -71,6 +74,54 @@ namespace Tweny2Editor {
         }
     }
 
+    SDL_FPoint playtestMovement(SDL_Window* window) {
+        if (!window || SDL_GetKeyboardFocus() != window) {
+            return {};
+        }
+
+        const auto* keys = SDL_GetKeyboardState(nullptr);
+        const bool right = keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT];
+        const bool left = keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT];
+        const bool down = keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
+        const bool up = keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
+        return {static_cast<float>(right - left), static_cast<float>(down - up)};
+    }
+
+    bool PlaytestPlayer::start(const Tweny2::Tilemap& map, SDL_Point preferredTile, std::string& error) {
+        const int tileSize = map.getTileSize();
+        const SDL_Point dimensions{map.getWidthPixels() / tileSize, map.getHeightPixels() / tileSize};
+        if (dimensions.x <= 0 || dimensions.y <= 0) {
+            error = "Playtest needs a loaded map.";
+            return false;
+        }
+
+        const SDL_Point spawn = findSpawn(map, dimensions, preferredTile);
+        if (spawn.x < 0) {
+            error = "The map has no walkable tiles for playtesting.";
+            return false;
+        }
+
+        m_body = bodyAt(spawn, tileSize);
+        error.clear();
+        return true;
+    }
+
+    void PlaytestPlayer::step(const Tweny2::Tilemap& map, float moveX, float moveY, float deltaTime) {
+        deltaTime = frameDelta(deltaTime);
+        if (m_body.w <= 0.0f || deltaTime == 0.0f || !std::isfinite(moveX) || !std::isfinite(moveY) ||
+            (moveX == 0.0f && moveY == 0.0f)) {
+            return;
+        }
+
+        const double length = std::hypot(static_cast<double>(moveX), static_cast<double>(moveY));
+        const double scale = map.getTileSize() * TILES_PER_SECOND * deltaTime / std::max(length, 1.0);
+        Tweny2::moveWithTilemap(m_body, static_cast<float>(moveX * scale), static_cast<float>(moveY * scale), map);
+    }
+
+    SDL_FRect PlaytestPlayer::body() const {
+        return {m_body.x, m_body.y, m_body.w, m_body.h};
+    }
+
     bool Playtest::start(const Tweny2::TilemapData& map, int tileSize, const std::vector<int>& solidTiles,
                          SDL_Point preferredTile, SDL_Rect viewport, std::string& error,
                          const std::vector<Tweny2::TilemapLayer>& layers) {
@@ -86,30 +137,24 @@ namespace Tweny2Editor {
         }
         collisionMap.setSolidTiles(solidTiles);
 
-        const SDL_Point spawn = findSpawn(map, collisionMap, tileSize, preferredTile);
-        if (spawn.x < 0) {
-            error = "The map has no walkable tiles for playtesting.";
+        if (!m_player.start(collisionMap, preferredTile, error)) {
             return false;
         }
 
         m_collisionMap = std::move(collisionMap);
-        m_tileSize = tileSize;
         m_canvasSize = {viewport.w, viewport.h};
         m_zoom = PREVIEW_TILE_PIXELS / tileSize;
-
-        m_body = bodyAt(spawn, tileSize);
 
         const int worldWidth = m_collisionMap.getWidthPixels();
         const int worldHeight = m_collisionMap.getHeightPixels();
         m_camera.setup(visibleWorldPixels(viewport.w, worldWidth, m_zoom),
                        visibleWorldPixels(viewport.h, worldHeight, m_zoom), worldWidth, worldHeight);
         snapCamera();
-        error.clear();
         return true;
     }
 
     void Playtest::setViewport(SDL_Rect viewport) {
-        if (m_tileSize == 0 || viewport.w <= 0 || viewport.h <= 0 ||
+        if (m_canvasSize.x == 0 || viewport.w <= 0 || viewport.h <= 0 ||
             (viewport.w == m_canvasSize.x && viewport.h == m_canvasSize.y)) {
             return;
         }
@@ -121,23 +166,14 @@ namespace Tweny2Editor {
     }
 
     void Playtest::step(float moveX, float moveY, float deltaTime) {
-        if (m_tileSize == 0 || !std::isfinite(deltaTime) || deltaTime <= 0.0f) {
+        deltaTime = frameDelta(deltaTime);
+        if (m_canvasSize.x == 0 || deltaTime == 0.0f) {
             return;
         }
 
-        deltaTime = std::min(deltaTime, MAX_DELTA_TIME);
-        if (std::isfinite(moveX) && std::isfinite(moveY) && (moveX != 0.0f || moveY != 0.0f)) {
-            const double length = std::hypot(static_cast<double>(moveX), static_cast<double>(moveY));
-            const double scale = m_tileSize * TILES_PER_SECOND * deltaTime / std::max(length, 1.0);
-            Tweny2::moveWithTilemap(m_body, static_cast<float>(moveX * scale),
-                                  static_cast<float>(moveY * scale), m_collisionMap);
-        }
-
-        m_camera.update(m_body.x + m_body.w * 0.5f, m_body.y + m_body.h * 0.5f, deltaTime);
-    }
-
-    SDL_FRect Playtest::body() const {
-        return {m_body.x, m_body.y, m_body.w, m_body.h};
+        m_player.step(m_collisionMap, moveX, moveY, deltaTime);
+        const auto player = body();
+        m_camera.update(player.x + player.w * 0.5f, player.y + player.h * 0.5f, deltaTime);
     }
 
     float Playtest::panX() const {
@@ -149,6 +185,7 @@ namespace Tweny2Editor {
     }
 
     void Playtest::snapCamera() {
-        m_camera.snapTo(m_body.x + m_body.w * 0.5f, m_body.y + m_body.h * 0.5f);
+        const auto player = body();
+        m_camera.snapTo(player.x + player.w * 0.5f, player.y + player.h * 0.5f);
     }
 }

@@ -46,7 +46,7 @@ namespace Tweny2SceneEditor {
         }
 
         void drawToolbar(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
-                         bool enabled) {
+                         SceneViewMode mode) {
             fill(renderer, {0, 0, layout.width, WORKSPACE_Y - 9}, PANEL);
             drawText(renderer, "TWENY2", MARGIN, 17, 2, ACCENT, 72);
             drawText(renderer, "SCENE EDITOR", 101, 17, 2, TEXT, 146);
@@ -56,6 +56,7 @@ namespace Tweny2SceneEditor {
                 title += " *";
             }
             drawText(renderer, title, 275, 17, 2, document.dirty() ? SPRITE : MUTED, layout.width - 291);
+            const bool enabled = mode == SceneViewMode::Editing;
             drawButton(renderer, button(layout, SceneAction::New), "NEW", enabled);
             drawButton(renderer, button(layout, SceneAction::Open), "OPEN", enabled);
             drawButton(renderer, button(layout, SceneAction::Save), "SAVE", enabled, document.dirty());
@@ -63,24 +64,31 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::Undo), "UNDO", enabled && document.canUndo());
             drawButton(renderer, button(layout, SceneAction::Redo), "REDO", enabled && document.canRedo());
             drawButton(renderer, button(layout, SceneAction::AddTilemap), "+ MAP", enabled);
+            const auto selected = document.selected();
+            const bool mapSelected = selected && document.asset().nodes[*selected].tilemapPath.has_value();
+            const bool playing = mode == SceneViewMode::Playing;
+            drawButton(renderer, button(layout, SceneAction::Play), playing ? "STOP" : "PLAY",
+                       playing || (enabled && mapSelected), playing);
         }
 
         void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
-                           const std::vector<SceneRow>& rows, std::size_t firstRow, bool choosingParent) {
+                           const std::vector<SceneRow>& rows, std::size_t firstRow, SceneViewMode mode) {
             const auto& panel = layout.hierarchy;
+            const bool enabled = mode == SceneViewMode::Editing;
+            const bool choosingParent = mode == SceneViewMode::ChoosingParent;
             fill(renderer, panel, PANEL);
             outline(renderer, panel, choosingParent ? ACCENT : BORDER);
             drawText(renderer, "HIERARCHY", panel.x + INSET, panel.y + 13, 2, TEXT, panel.w - 2 * INSET);
-            drawButton(renderer, button(layout, SceneAction::AddNode), "+ NODE", !choosingParent);
-            drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", !choosingParent);
+            drawButton(renderer, button(layout, SceneAction::AddNode), "+ NODE", enabled);
+            drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", enabled);
             drawButton(renderer, button(layout, SceneAction::Remove), "-",
-                       !choosingParent && document.selected().has_value());
+                       enabled && document.selected().has_value());
             drawButton(renderer, button(layout, SceneAction::MoveEarlier), "UP",
-                       !choosingParent && document.canMoveSelectedSibling(false));
+                       enabled && document.canMoveSelectedSibling(false));
             drawButton(renderer, button(layout, SceneAction::MoveLater), "DOWN",
-                       !choosingParent && document.canMoveSelectedSibling(true));
+                       enabled && document.canMoveSelectedSibling(true));
             drawButton(renderer, button(layout, SceneAction::Reparent), choosingParent ? "CANCEL" : "PARENT",
-                       document.selected().has_value(), choosingParent);
+                       choosingParent || (enabled && document.selected().has_value()), choosingParent);
 
             const bool rootSelected = !document.selected();
             fill(renderer, layout.rootRow, rootSelected ? SELECTION : CONTROL);
@@ -219,13 +227,14 @@ namespace Tweny2SceneEditor {
             SDL_RenderSetClipRect(renderer, nullptr);
         }
 
-        void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status) {
+        void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status, bool playing) {
             const int y = layout.height - FOOTER_HEIGHT + 10;
             fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
             fill(renderer, {0, y, layout.width, 1}, BORDER);
             drawText(renderer, status, MARGIN, y + 7, 2, TEXT, layout.width - 2 * MARGIN);
-            drawText(renderer, "Drag the handle to move   Middle drag to pan   Ctrl+S to save", MARGIN, y + 28, 2,
-                     MUTED, layout.width - 2 * MARGIN);
+            const auto hint = playing ? "WASD or arrows to move   Esc or F5 to stop" :
+                                        "Drag handle to move   Middle drag to pan   Ctrl+S save   F5 play";
+            drawText(renderer, hint, MARGIN, y + 28, 2, MUTED, layout.width - 2 * MARGIN);
         }
     }
 
@@ -257,7 +266,8 @@ namespace Tweny2SceneEditor {
         placeToolbar(SceneAction::SaveAs, 96, 16);
         placeToolbar(SceneAction::Undo, 66);
         placeToolbar(SceneAction::Redo, 66);
-        placeToolbar(SceneAction::AddTilemap, 72);
+        placeToolbar(SceneAction::AddTilemap, 72, 16);
+        placeToolbar(SceneAction::Play, 78);
 
         const int actionsY = WORKSPACE_Y + 34;
         layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};
@@ -325,14 +335,15 @@ namespace Tweny2SceneEditor {
 
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
-                         std::optional<SDL_FPoint> anchor, bool choosingParent, std::string_view status) {
-        drawToolbar(renderer, layout, document, !choosingParent);
-        drawHierarchy(renderer, layout, document, rows, firstRow, choosingParent);
-        drawInspector(renderer, layout, document, !choosingParent);
-        outline(renderer, layout.canvas, BORDER);
+                         std::optional<SDL_FPoint> anchor, SceneViewMode mode, std::string_view status) {
+        const bool playing = mode == SceneViewMode::Playing;
+        drawToolbar(renderer, layout, document, mode);
+        drawHierarchy(renderer, layout, document, rows, firstRow, mode);
+        drawInspector(renderer, layout, document, mode == SceneViewMode::Editing);
+        outline(renderer, layout.canvas, playing ? SPRITE : BORDER);
         if (anchor) {
             drawCanvasHandle(renderer, layout.canvas, *anchor);
         }
-        drawFooter(renderer, layout, status);
+        drawFooter(renderer, layout, status, playing);
     }
 }

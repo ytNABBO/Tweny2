@@ -404,18 +404,8 @@ namespace {
             const auto now = SDL_GetPerformanceCounter();
             const auto elapsed = secondsSincePlayTick(now);
             m_lastPlayTick = now;
-            float moveX = 0.0f;
-            float moveY = 0.0f;
-            if (SDL_GetKeyboardFocus() == m_window.get()) {
-                const auto* keys = SDL_GetKeyboardState(nullptr);
-                const bool right = keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT];
-                const bool left = keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT];
-                const bool down = keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
-                const bool up = keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
-                moveX = static_cast<float>(right - left);
-                moveY = static_cast<float>(down - up);
-            }
-            m_playtest.step(moveX, moveY, static_cast<float>(elapsed));
+            const auto movement = playtestMovement(m_window.get());
+            m_playtest.step(movement.x, movement.y, static_cast<float>(elapsed));
         }
 
         bool save(bool offerNativeSaveAs = false) {

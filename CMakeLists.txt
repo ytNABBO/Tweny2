@@ -94,9 +94,11 @@ if(TWENY2_BUILD_EDITOR)
     add_executable(Tweny2SceneEditor
         tools/scene-editor/main.cpp
         tools/scene-editor/SceneDocument.cpp
+        tools/scene-editor/ScenePlaytest.cpp
         tools/scene-editor/SceneView.cpp
         tools/editor/EditorDialog.cpp
         tools/editor/EditorView.cpp
+        tools/editor/Playtest.cpp
     )
     target_link_libraries(Tweny2SceneEditor PRIVATE Tweny2::App)
 

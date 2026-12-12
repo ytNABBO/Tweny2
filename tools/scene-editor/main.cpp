@@ -1,9 +1,11 @@
 #include "SceneDocument.h"
+#include "ScenePlaytest.h"
 #include "SceneView.h"
 #include "../editor/EditorDialog.h"
 #include "../editor/EditorView.h"
 #include "assets/AssetManager.h"
 #include "graphics/Tilemap.h"
+#include "graphics/Tilemap2D.h"
 #include "graphics/TilemapAsset.h"
 
 #include <algorithm>
@@ -102,6 +104,9 @@ namespace {
 
         void run() {
             while (m_running) {
+                if (m_playtest) {
+                    updatePlaytest();
+                }
                 render();
                 SDL_Event event;
                 if (SDL_WaitEventTimeout(&event, 16)) {
@@ -171,6 +176,7 @@ namespace {
         }
 
         void clearPreview() {
+            m_playtest.reset();
             m_preview.reset();
             m_assets.clear();
         }
@@ -235,11 +241,17 @@ namespace {
             SDL_SetRenderDrawColor(renderer, 25, 34, 46, 255);
             SDL_RenderFillRect(renderer, nullptr);
             if (m_preview) {
-                m_preview->setViewOffset(m_viewOffset);
+                m_preview->setViewOffset(m_playtest ? m_playtest->viewOffset(m_layout.canvas) : m_viewOffset);
                 m_preview->render();
             }
+            if (m_playtest) {
+                m_playtest->draw(renderer, m_layout.canvas);
+            }
             SDL_RenderSetViewport(renderer, nullptr);
-            drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow, anchor(), m_choosingParent, m_status);
+            const auto mode = m_playtest ? SceneViewMode::Playing :
+                              m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
+            drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
+                            m_playtest ? std::nullopt : anchor(), mode, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -466,6 +478,52 @@ namespace {
             }
         }
 
+        void togglePlaytest() {
+            if (m_playtest) {
+                m_playtest.reset();
+                m_status = "Playtest stopped.";
+                return;
+            }
+            const auto* node = selection();
+            if (!node || !node->tilemapPath) {
+                m_status = "Select a tilemap in the hierarchy to playtest.";
+                return;
+            }
+            const auto* map = dynamic_cast<const Tweny2::Tilemap2D*>(previewSelection());
+            if (!map) {
+                m_status = "The selected tilemap is unavailable in the preview.";
+                return;
+            }
+
+            ScenePlaytest preview;
+            std::string error;
+            if (!preview.start(*map, error)) {
+                m_status = std::move(error);
+                return;
+            }
+            m_playtest = std::move(preview);
+            m_lastPlayTick = SDL_GetPerformanceCounter();
+            m_status = "Playtesting " + node->name;
+        }
+
+        void updatePlaytest() {
+            const auto now = SDL_GetPerformanceCounter();
+            const auto elapsed = static_cast<double>(now - m_lastPlayTick) / SDL_GetPerformanceFrequency();
+            m_lastPlayTick = now;
+            const auto movement = Tweny2Editor::playtestMovement(m_window.get());
+            m_playtest->step(movement.x, movement.y, static_cast<float>(elapsed));
+        }
+
+        void handlePlaytestEvent(const SDL_Event& event) {
+            if (event.type == SDL_KEYDOWN && event.key.repeat == 0 &&
+                (event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_F5)) {
+                togglePlaytest();
+            } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT &&
+                       sceneActionAt({event.button.x, event.button.y}, m_layout) == SceneAction::Play) {
+                togglePlaytest();
+            }
+        }
+
         void action(SceneAction action) {
             finishDrag(false);
             if (m_choosingParent && action != SceneAction::Reparent) {
@@ -504,6 +562,7 @@ namespace {
                     }
                     break;
                 case SceneAction::Reparent: toggleParentPicker(); break;
+                case SceneAction::Play: togglePlaytest(); break;
                 case SceneAction::Transform: openTransform(); break;
                 case SceneAction::EditAsset:
                     if (const auto* node = selection(); node && node->tilemapPath) {
@@ -659,6 +718,7 @@ namespace {
                     case SDLK_HOME: finishDrag(false); m_viewOffset = INITIAL_VIEW; break;
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
                     case SDLK_r: finishDrag(false); reloadAssets(); break;
+                    case SDLK_F5: action(SceneAction::Play); break;
                     case SDLK_ESCAPE: if (m_drag || m_panning) { finishDrag(false); } else { requestClose(); } break;
                     default: break;
                 }
@@ -683,6 +743,10 @@ namespace {
             }
             if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 finishDrag(false);
+            }
+            if (m_playtest) {
+                handlePlaytestEvent(event);
+                return;
             }
             try {
                 if (m_dialog.active()) {
@@ -738,6 +802,8 @@ namespace {
         std::vector<SceneRow> m_rows;
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
+        std::optional<ScenePlaytest> m_playtest;
+        Uint64 m_lastPlayTick = 0;
         SDL_FPoint m_viewOffset = INITIAL_VIEW;
         std::string m_status;
         bool m_addingAsset = false;
