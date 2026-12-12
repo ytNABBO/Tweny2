@@ -61,6 +61,8 @@ Choose **+ Map** or press **Ctrl+M** to add an existing `.tweny2map` under the s
 
 Select a node and drag its teal handle in the canvas to move it. **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree. Middle-drag to pan and press **Home** to reset the view.
 
+Use **Up** and **Down** in the **Hierarchy** to change where a branch draws among its siblings. Branches lower in the list draw later, so you can put a map behind a sprite by moving the map up. Choose **Parent** and click another node or **Scene root** to move the selected branch there. The branch keeps its position, rotation, and scale on the canvas and goes after the new parent's existing children. Press **Escape** to cancel parent selection. You can also use **Alt+Up**, **Alt+Down**, and **Alt+P**.
+
 Press **Ctrl+S** to save, **Ctrl+Shift+S** to save a copy, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. Use **Delete** or **-** in the hierarchy to remove the selected node and its descendants. The saved scene can be opened in the preview or instantiated by your game's code.
 
 ## Save and preview a 2D scene

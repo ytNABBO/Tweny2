@@ -16,7 +16,7 @@ namespace Tweny2SceneEditor {
 
     enum class SceneAction {
         New, Open, Save, SaveAs, Undo, Redo, AddNode, AddSprite, AddTilemap, Remove, Transform, EditAsset,
-        ToggleVisible, Count
+        ToggleVisible, MoveEarlier, MoveLater, Reparent, Count
     };
 
     struct SceneLayout {
@@ -42,5 +42,5 @@ namespace Tweny2SceneEditor {
     std::vector<SceneRow> sceneRows(const Tweny2::Scene2DAsset& asset);
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
-                         std::optional<SDL_FPoint> anchor, std::string_view status);
+                         std::optional<SDL_FPoint> anchor, bool choosingParent, std::string_view status);
 }

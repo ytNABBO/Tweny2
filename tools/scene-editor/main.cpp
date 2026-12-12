@@ -239,7 +239,7 @@ namespace {
                 m_preview->render();
             }
             SDL_RenderSetViewport(renderer, nullptr);
-            drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow, anchor(), m_status);
+            drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow, anchor(), m_choosingParent, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -441,8 +441,36 @@ namespace {
             }
         }
 
+        void toggleParentPicker() {
+            if (m_choosingParent) {
+                m_choosingParent = false;
+                m_status = "Parent selection canceled.";
+            } else if (m_document.selected()) {
+                m_choosingParent = true;
+                m_status = "Click the new parent or Scene root. Press Esc to cancel.";
+            }
+        }
+
+        void selectHierarchyNode(std::optional<std::size_t> index) {
+            if (!m_choosingParent) {
+                m_document.select(index);
+                return;
+            }
+
+            std::string error;
+            if (m_document.reparentSelected(index, error)) {
+                m_choosingParent = false;
+                refresh("Parent updated.");
+            } else {
+                m_status = std::move(error);
+            }
+        }
+
         void action(SceneAction action) {
             finishDrag(false);
+            if (m_choosingParent && action != SceneAction::Reparent) {
+                return;
+            }
             switch (action) {
                 case SceneAction::New:
                     if (canLeave()) {
@@ -469,6 +497,13 @@ namespace {
                 case SceneAction::AddSprite: openSprite(true); break;
                 case SceneAction::AddTilemap: openTilemap(true); break;
                 case SceneAction::Remove: if (m_document.removeSelected()) { refresh("Node removed."); } break;
+                case SceneAction::MoveEarlier:
+                case SceneAction::MoveLater:
+                    if (m_document.moveSelectedSibling(action == SceneAction::MoveLater)) {
+                        refresh("Sibling order updated.");
+                    }
+                    break;
+                case SceneAction::Reparent: toggleParentPicker(); break;
                 case SceneAction::Transform: openTransform(); break;
                 case SceneAction::EditAsset:
                     if (const auto* node = selection(); node && node->tilemapPath) {
@@ -564,13 +599,13 @@ namespace {
             if (const auto item = sceneActionAt(point, m_layout)) {
                 action(*item);
             } else if (SDL_PointInRect(&point, &m_layout.rootRow)) {
-                m_document.select(std::nullopt);
+                selectHierarchyNode(std::nullopt);
             } else if (SDL_PointInRect(&point, &m_layout.rows)) {
                 const auto row = m_firstRow + static_cast<std::size_t>((point.y - m_layout.rows.y) / m_layout.rowHeight);
                 if (row < m_rows.size()) {
-                    m_document.select(m_rows[row].node);
+                    selectHierarchyNode(m_rows[row].node);
                 }
-            } else if (SDL_PointInRect(&point, &m_layout.canvas)) {
+            } else if (!m_choosingParent && SDL_PointInRect(&point, &m_layout.canvas)) {
                 startDrag(point);
             }
         }
@@ -591,7 +626,23 @@ namespace {
         void keyDown(const SDL_KeyboardEvent& key) {
             const auto code = key.keysym.sym;
             const bool shortcut = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
+            const bool alt = (key.keysym.mod & KMOD_ALT) != 0;
             const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
+            if (key.repeat == 0 && !shortcut && alt) {
+                switch (code) {
+                    case SDLK_UP: action(SceneAction::MoveEarlier); break;
+                    case SDLK_DOWN: action(SceneAction::MoveLater); break;
+                    case SDLK_p: action(SceneAction::Reparent); break;
+                    default: break;
+                }
+                return;
+            }
+            if (m_choosingParent) {
+                if (key.repeat == 0 && code == SDLK_ESCAPE) {
+                    toggleParentPicker();
+                }
+                return;
+            }
             if (key.repeat == 0 && shortcut) {
                 switch (code) {
                     case SDLK_n: action(SceneAction::New); break;
@@ -654,7 +705,7 @@ namespace {
                     case SDL_MOUSEWHEEL: scrollList(event.wheel); break;
                     case SDL_DROPFILE:
                         finishDrag(false);
-                        if (dropped) {
+                        if (dropped && !m_choosingParent) {
                             const auto path = fs::u8path(dropped.get());
                             if (Tweny2::isTilemapAssetPath(path)) {
                                 std::string error;
@@ -690,6 +741,7 @@ namespace {
         SDL_FPoint m_viewOffset = INITIAL_VIEW;
         std::string m_status;
         bool m_addingAsset = false;
+        bool m_choosingParent = false;
         bool m_panning = false;
         bool m_running = true;
     };

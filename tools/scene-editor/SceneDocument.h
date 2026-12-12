@@ -25,6 +25,14 @@ namespace Tweny2SceneEditor {
 
         bool addNode(Tweny2::Scene2DNodeData node, std::string& error);
         bool editSelected(Tweny2::Scene2DNodeData node, std::string& error);
+
+        // Move one place within the current parent. Later siblings draw after earlier ones.
+        bool canMoveSelectedSibling(bool later) const;
+        bool moveSelectedSibling(bool later);
+
+        // Move the branch to the end of the new parent's children, keeping its world transform.
+        // An empty parent selects the scene root.
+        bool reparentSelected(std::optional<std::size_t> parent, std::string& error);
         bool removeSelected();
         bool undo();
         bool redo();

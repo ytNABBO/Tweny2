@@ -26,7 +26,7 @@ add_test(NAME Tweny2.Tilemap COMMAND Tweny2TilemapTests
     WORKING_DIRECTORY "${tilemap_fixtures}"
 )
 
-add_executable(Tweny2Scene2DTests Scene2DTests.cpp)
+add_executable(Tweny2Scene2DTests Scene2DTests.cpp ../tools/scene-editor/SceneDocument.cpp)
 target_link_libraries(Tweny2Scene2DTests PRIVATE Tweny2::Engine)
 if(WIN32)
     add_custom_command(TARGET Tweny2Scene2DTests POST_BUILD

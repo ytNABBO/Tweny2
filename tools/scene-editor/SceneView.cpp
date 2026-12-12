@@ -19,6 +19,7 @@ namespace Tweny2SceneEditor {
         constexpr int INSPECTOR_WIDTH = 248;
         constexpr int INSET = 12;
         constexpr int HANDLE_RADIUS = 8;
+        constexpr int HIERARCHY_BUTTON_HEIGHT = 28;
 
         constexpr SDL_Color PANEL{23, 33, 47, 255};
         constexpr SDL_Color CONTROL{31, 44, 60, 255};
@@ -44,7 +45,8 @@ namespace Tweny2SceneEditor {
             return layout.buttons[buttonIndex(action)];
         }
 
-        void drawToolbar(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document) {
+        void drawToolbar(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
+                         bool enabled) {
             fill(renderer, {0, 0, layout.width, WORKSPACE_Y - 9}, PANEL);
             drawText(renderer, "TWENY2", MARGIN, 17, 2, ACCENT, 72);
             drawText(renderer, "SCENE EDITOR", 101, 17, 2, TEXT, 146);
@@ -54,24 +56,31 @@ namespace Tweny2SceneEditor {
                 title += " *";
             }
             drawText(renderer, title, 275, 17, 2, document.dirty() ? SPRITE : MUTED, layout.width - 291);
-            drawButton(renderer, button(layout, SceneAction::New), "NEW", true);
-            drawButton(renderer, button(layout, SceneAction::Open), "OPEN", true);
-            drawButton(renderer, button(layout, SceneAction::Save), "SAVE", true, document.dirty());
-            drawButton(renderer, button(layout, SceneAction::SaveAs), "SAVE AS", true);
-            drawButton(renderer, button(layout, SceneAction::Undo), "UNDO", document.canUndo());
-            drawButton(renderer, button(layout, SceneAction::Redo), "REDO", document.canRedo());
-            drawButton(renderer, button(layout, SceneAction::AddTilemap), "+ MAP", true);
+            drawButton(renderer, button(layout, SceneAction::New), "NEW", enabled);
+            drawButton(renderer, button(layout, SceneAction::Open), "OPEN", enabled);
+            drawButton(renderer, button(layout, SceneAction::Save), "SAVE", enabled, document.dirty());
+            drawButton(renderer, button(layout, SceneAction::SaveAs), "SAVE AS", enabled);
+            drawButton(renderer, button(layout, SceneAction::Undo), "UNDO", enabled && document.canUndo());
+            drawButton(renderer, button(layout, SceneAction::Redo), "REDO", enabled && document.canRedo());
+            drawButton(renderer, button(layout, SceneAction::AddTilemap), "+ MAP", enabled);
         }
 
         void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
-                           const std::vector<SceneRow>& rows, std::size_t firstRow) {
+                           const std::vector<SceneRow>& rows, std::size_t firstRow, bool choosingParent) {
             const auto& panel = layout.hierarchy;
             fill(renderer, panel, PANEL);
-            outline(renderer, panel, BORDER);
+            outline(renderer, panel, choosingParent ? ACCENT : BORDER);
             drawText(renderer, "HIERARCHY", panel.x + INSET, panel.y + 13, 2, TEXT, panel.w - 2 * INSET);
-            drawButton(renderer, button(layout, SceneAction::AddNode), "+ NODE", true);
-            drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", true);
-            drawButton(renderer, button(layout, SceneAction::Remove), "-", document.selected().has_value());
+            drawButton(renderer, button(layout, SceneAction::AddNode), "+ NODE", !choosingParent);
+            drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", !choosingParent);
+            drawButton(renderer, button(layout, SceneAction::Remove), "-",
+                       !choosingParent && document.selected().has_value());
+            drawButton(renderer, button(layout, SceneAction::MoveEarlier), "UP",
+                       !choosingParent && document.canMoveSelectedSibling(false));
+            drawButton(renderer, button(layout, SceneAction::MoveLater), "DOWN",
+                       !choosingParent && document.canMoveSelectedSibling(true));
+            drawButton(renderer, button(layout, SceneAction::Reparent), choosingParent ? "CANCEL" : "PARENT",
+                       document.selected().has_value(), choosingParent);
 
             const bool rootSelected = !document.selected();
             fill(renderer, layout.rootRow, rootSelected ? SELECTION : CONTROL);
@@ -144,7 +153,8 @@ namespace Tweny2SceneEditor {
             drawText(renderer, value, x, y + 13, 2, TEXT, width);
         }
 
-        void drawInspector(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document) {
+        void drawInspector(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
+                           bool enabled) {
             const auto& panel = layout.inspector;
             fill(renderer, panel, PANEL);
             outline(renderer, panel, BORDER);
@@ -163,25 +173,25 @@ namespace Tweny2SceneEditor {
             drawText(renderer, node.tilemapPath ? "TILEMAP" : node.sprite ? "SPRITE" : "NODE", x, panel.y + 47, 1,
                      node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT, width);
             drawText(renderer, node.name, x, panel.y + 63, 2, TEXT, width);
-            drawButton(renderer, button(layout, SceneAction::Transform), "EDIT TRANSFORM", true);
+            drawButton(renderer, button(layout, SceneAction::Transform), "EDIT TRANSFORM", enabled);
 
             drawProperty(renderer, x, panel.y + 146, width, "LOCAL POSITION X, Y", coordinates(transform.position));
             drawProperty(renderer, x, panel.y + 184, width / 2, "ROTATION (DEG)", number(transform.rotation));
             drawProperty(renderer, x + width / 2, panel.y + 184, width / 2, "SCALE", number(transform.scale));
 
             drawText(renderer, node.visible ? "Visible" : "Hidden", x, panel.y + 235, 2, TEXT, width - 94);
-            drawButton(renderer, button(layout, SceneAction::ToggleVisible), node.visible ? "HIDE" : "SHOW", true);
+            drawButton(renderer, button(layout, SceneAction::ToggleVisible), node.visible ? "HIDE" : "SHOW", enabled);
             if (!node.sprite && !node.tilemapPath) {
                 return;
             }
 
             fill(renderer, {x, panel.y + 271, width, 1}, BORDER);
             if (node.tilemapPath) {
-                drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT MAP", true);
+                drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT MAP", enabled);
                 drawProperty(renderer, x, panel.y + 330, width, "MAP FILE", node.tilemapPath->filename().u8string());
                 return;
             }
-            drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT SPRITE", true);
+            drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT SPRITE", enabled);
             const auto& sprite = *node.sprite;
             drawProperty(renderer, x, panel.y + 330, width, "TEXTURE", sprite.texturePath.filename().u8string());
             drawProperty(renderer, x, panel.y + 368, width, "PIVOT X, Y", coordinates(sprite.origin));
@@ -232,7 +242,8 @@ namespace Tweny2SceneEditor {
         const int hierarchyStart = MARGIN + INSET;
         layout.rootRow = {hierarchyStart, WORKSPACE_Y + 72, HIERARCHY_WIDTH - 2 * INSET, 26};
         const int rowsTop = WORKSPACE_Y + 104;
-        layout.visibleRows = std::max(0, WORKSPACE_Y + workspaceHeight - INSET - rowsTop) / layout.rowHeight;
+        const int hierarchyControlsY = WORKSPACE_Y + workspaceHeight - INSET - HIERARCHY_BUTTON_HEIGHT;
+        layout.visibleRows = std::max(0, hierarchyControlsY - 8 - rowsTop) / layout.rowHeight;
         layout.rows = {hierarchyStart, rowsTop, layout.rootRow.w, layout.visibleRows * layout.rowHeight};
 
         int x = MARGIN;
@@ -249,9 +260,16 @@ namespace Tweny2SceneEditor {
         placeToolbar(SceneAction::AddTilemap, 72);
 
         const int actionsY = WORKSPACE_Y + 34;
-        layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, 28};
-        layout.buttons[buttonIndex(SceneAction::AddSprite)] = {hierarchyStart + 84, actionsY, 96, 28};
-        layout.buttons[buttonIndex(SceneAction::Remove)] = {hierarchyStart + 186, actionsY, 22, 28};
+        layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};
+        layout.buttons[buttonIndex(SceneAction::AddSprite)] = {hierarchyStart + 84, actionsY, 96, HIERARCHY_BUTTON_HEIGHT};
+        layout.buttons[buttonIndex(SceneAction::Remove)] = {hierarchyStart + 186, actionsY, 22, HIERARCHY_BUTTON_HEIGHT};
+
+        layout.buttons[buttonIndex(SceneAction::MoveEarlier)] = {hierarchyStart, hierarchyControlsY, 56,
+                                                                 HIERARCHY_BUTTON_HEIGHT};
+        layout.buttons[buttonIndex(SceneAction::MoveLater)] = {hierarchyStart + 62, hierarchyControlsY, 62,
+                                                               HIERARCHY_BUTTON_HEIGHT};
+        layout.buttons[buttonIndex(SceneAction::Reparent)] = {hierarchyStart + 130, hierarchyControlsY, 78,
+                                                              HIERARCHY_BUTTON_HEIGHT};
 
         const int inspectorX = layout.inspector.x + INSET;
         const int inspectorWidth = INSPECTOR_WIDTH - 2 * INSET;
@@ -307,10 +325,10 @@ namespace Tweny2SceneEditor {
 
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
-                         std::optional<SDL_FPoint> anchor, std::string_view status) {
-        drawToolbar(renderer, layout, document);
-        drawHierarchy(renderer, layout, document, rows, firstRow);
-        drawInspector(renderer, layout, document);
+                         std::optional<SDL_FPoint> anchor, bool choosingParent, std::string_view status) {
+        drawToolbar(renderer, layout, document, !choosingParent);
+        drawHierarchy(renderer, layout, document, rows, firstRow, choosingParent);
+        drawInspector(renderer, layout, document, !choosingParent);
         outline(renderer, layout.canvas, BORDER);
         if (anchor) {
             drawCanvasHandle(renderer, layout.canvas, *anchor);

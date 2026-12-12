@@ -1,5 +1,7 @@
 #include "SceneDocument.h"
 
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <limits>
 #include <string_view>
@@ -11,6 +13,8 @@
 namespace Tweny2SceneEditor {
     namespace {
         namespace fs = std::filesystem;
+        using SceneNodes = std::vector<Tweny2::Scene2DNodeData>;
+        using ChildOrder = std::vector<std::vector<std::size_t>>;
 
         bool validPath(const fs::path& path) {
             const auto& text = path.native();
@@ -57,6 +61,104 @@ namespace Tweny2SceneEditor {
             return first.name == second.name && first.visible == second.visible && samePoint(before.position, after.position) &&
                    before.rotation == after.rotation && before.scale == after.scale &&
                    sameSprite(first.sprite, second.sprite) && first.tilemapPath == second.tilemapPath;
+        }
+
+        std::size_t childListIndex(int parent) {
+            return parent == -1 ? 0 : static_cast<std::size_t>(parent) + 1;
+        }
+
+        ChildOrder groupChildren(const SceneNodes& nodes) {
+            ChildOrder order(nodes.size() + 1);
+            for (std::size_t index = 0; index < nodes.size(); ++index) {
+                order[childListIndex(nodes[index].parent)].push_back(index);
+            }
+            return order;
+        }
+
+        struct ReorderedScene {
+            Tweny2::Scene2DAsset asset;
+            std::size_t selection;
+        };
+
+        std::optional<ReorderedScene> reorderBranches(const SceneNodes& nodes, const ChildOrder& order,
+                                                      std::size_t selected) {
+            ReorderedScene next{{}, selected};
+            next.asset.nodes.reserve(nodes.size());
+
+            // Write parents before their descendants while preserving each parent's child order.
+            const auto appendChildren = [&](auto&& append, std::size_t childGroup, int parent) -> bool {
+                for (const auto index : order[childGroup]) {
+                    const auto newIndex = next.asset.nodes.size();
+                    if (index == selected) {
+                        next.selection = newIndex;
+                    }
+                    next.asset.nodes.push_back(nodes[index]);
+                    next.asset.nodes.back().parent = parent;
+                    if (!order[index + 1].empty() &&
+                        (newIndex > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+                         !append(append, index + 1, static_cast<int>(newIndex)))) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!appendChildren(appendChildren, childListIndex(-1), -1)) {
+                return std::nullopt;
+            }
+            return next;
+        }
+
+        Tweny2::Transform2D compose(const Tweny2::Transform2D& parent, const Tweny2::Transform2D& local) {
+            return {parent.transformPoint(local.position), parent.rotation + local.rotation, parent.scale * local.scale};
+        }
+
+        Tweny2::Transform2D worldTransform(const SceneNodes& nodes, std::size_t index) {
+            const auto& node = nodes[index];
+            return node.parent == -1 ? node.transform :
+                   compose(worldTransform(nodes, static_cast<std::size_t>(node.parent)), node.transform);
+        }
+
+        bool finite(const Tweny2::Transform2D& transform) {
+            return std::isfinite(transform.position.x) && std::isfinite(transform.position.y) &&
+                   std::isfinite(transform.rotation) && std::isfinite(transform.scale);
+        }
+
+        std::optional<Tweny2::Transform2D> relativeTransform(const Tweny2::Transform2D& world,
+                                                          const Tweny2::Transform2D& parent) {
+            const Tweny2::Transform2D rotationOnly{{}, parent.rotation};
+            const auto axis = rotationOnly.transformPoint({1, 0});
+            const double cosine = axis.x;
+            const double sine = axis.y;
+            const double divisor = parent.scale * (cosine * cosine + sine * sine);
+            const double x = static_cast<double>(world.position.x) - parent.position.x;
+            const double y = static_cast<double>(world.position.y) - parent.position.y;
+            const double localX = (x * cosine + y * sine) / divisor;
+            const double localY = (y * cosine - x * sine) / divisor;
+            const double rotation = static_cast<double>(world.rotation) - parent.rotation;
+            const double scale = static_cast<double>(world.scale) / parent.scale;
+            const auto fitsFloat = [](double value) { return std::abs(value) <= std::numeric_limits<float>::max(); };
+            if (!fitsFloat(localX) || !fitsFloat(localY) || !fitsFloat(rotation) || !fitsFloat(scale)) {
+                return std::nullopt;
+            }
+            const Tweny2::Transform2D result{{static_cast<float>(localX), static_cast<float>(localY)},
+                                             static_cast<float>(rotation), static_cast<float>(scale)};
+
+            // A finite local transform can still lose the original position or angle through cancellation.
+            const auto restored = compose(parent, result);
+            constexpr double rounding = 8.0 * std::numeric_limits<float>::epsilon();
+            const auto nearPosition = [&](float actual, float expected) {
+                return std::abs(static_cast<double>(actual) - expected) <=
+                       0.001 + std::abs(static_cast<double>(expected)) * rounding;
+            };
+            // Descendants inherit the unwrapped angle, so compare it before any modulo reduction.
+            const double angleDifference = std::abs(static_cast<double>(restored.rotation) - world.rotation);
+            if (!finite(restored) || !nearPosition(restored.position.x, world.position.x) ||
+                !nearPosition(restored.position.y, world.position.y) || angleDifference > 0.001 ||
+                std::abs(static_cast<double>(restored.scale) - world.scale) >
+                    std::abs(static_cast<double>(world.scale)) * rounding) {
+                return std::nullopt;
+            }
+            return result;
         }
     }
 
@@ -159,6 +261,91 @@ namespace Tweny2SceneEditor {
             return false;
         }
         record(std::move(next), index);
+        return true;
+    }
+
+    bool SceneDocument::canMoveSelectedSibling(bool later) const {
+        const auto index = selected();
+        if (!index) {
+            return false;
+        }
+        const auto& nodes = asset().nodes;
+        const auto node = std::next(nodes.begin(), static_cast<std::ptrdiff_t>(*index));
+        const auto first = later ? std::next(node) : nodes.begin();
+        const auto last = later ? nodes.end() : node;
+        return std::any_of(first, last, [&](const auto& sibling) { return sibling.parent == node->parent; });
+    }
+
+    bool SceneDocument::moveSelectedSibling(bool later) {
+        if (!canMoveSelectedSibling(later)) {
+            return false;
+        }
+        const auto index = *selected();
+        const auto& nodes = asset().nodes;
+        auto order = groupChildren(nodes);
+        auto& siblings = order[childListIndex(nodes[index].parent)];
+        const auto position = std::find(siblings.begin(), siblings.end(), index);
+        std::iter_swap(position, std::next(position, later ? 1 : -1));
+
+        auto next = reorderBranches(nodes, order, index);
+        if (!next) {
+            return false;
+        }
+        record(std::move(next->asset), next->selection);
+        return true;
+    }
+
+    bool SceneDocument::reparentSelected(std::optional<std::size_t> parent, std::string& error) {
+        const auto index = selected();
+        if (!index) {
+            error = "Select a node to move to a new parent.";
+            return false;
+        }
+        const auto& nodes = asset().nodes;
+        if (parent && (*parent >= nodes.size() || *parent > static_cast<std::size_t>(std::numeric_limits<int>::max()))) {
+            error = "The parent must be a node in this scene.";
+            return false;
+        }
+        const int oldParent = nodes[*index].parent;
+        const int newParent = parent ? static_cast<int>(*parent) : -1;
+        if (newParent == oldParent) {
+            error.clear();
+            return true;
+        }
+        for (int ancestor = newParent; ancestor != -1; ancestor = nodes[ancestor].parent) {
+            if (static_cast<std::size_t>(ancestor) == *index) {
+                error = "Choose a parent outside the selected branch.";
+                return false;
+            }
+        }
+
+        const auto world = worldTransform(nodes, *index);
+        const auto parentWorld = parent ? worldTransform(nodes, *parent) : Tweny2::Transform2D{};
+        if (!finite(world) || !finite(parentWorld) || parentWorld.scale == 0.0f) {
+            error = "Cannot preserve the node's world transform with this parent.";
+            return false;
+        }
+        const auto local = relativeTransform(world, parentWorld);
+        if (!local) {
+            error = "Cannot preserve the node's world transform with this parent.";
+            return false;
+        }
+
+        auto order = groupChildren(nodes);
+        auto& oldSiblings = order[childListIndex(oldParent)];
+        oldSiblings.erase(std::find(oldSiblings.begin(), oldSiblings.end(), *index));
+        order[childListIndex(newParent)].push_back(*index);
+
+        auto next = reorderBranches(nodes, order, *index);
+        if (!next) {
+            error = "The scene hierarchy is outside the scene format's index range.";
+            return false;
+        }
+        next->asset.nodes[next->selection].transform = *local;
+        if (!next->asset.validate(error)) {
+            return false;
+        }
+        record(std::move(next->asset), next->selection);
         return true;
     }
 

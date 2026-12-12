@@ -6,6 +6,7 @@
 #include "graphics/Texture.h"
 #include "graphics/Tilemap2D.h"
 #include "graphics/TilemapAsset.h"
+#include "../tools/scene-editor/SceneDocument.h"
 
 #include <array>
 #include <cmath>
@@ -16,6 +17,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -323,6 +325,90 @@ namespace {
         require(!asset.instantiate(assets, renderer, error) && error.find("Map") != std::string::npos,
                 "Scene instantiation must identify the node with a missing tilemap");
     }
+
+    std::size_t nodeIndex(const Tweny2SceneEditor::SceneDocument& document, std::string_view name, int parent) {
+        const auto& nodes = document.asset().nodes;
+        for (std::size_t index = 0; index < nodes.size(); ++index) {
+            if (nodes[index].name == name && nodes[index].parent == parent) {
+                return index;
+            }
+        }
+        throw std::runtime_error("Missing scene node '" + std::string(name) + "'");
+    }
+
+    void testSceneHierarchyEdits() {
+        const fs::path fixture = "hierarchy editing.tweny2scene";
+        std::ofstream(fixture) << "TWENY2_SCENE 1\n"
+            << "node -1 \"Left\" 32 20 90 2 1\n"
+            << "node -1 \"Right\" 80 40 270 -0.5 1\n"
+            << "node 0 \"Sign\" 5 4 25 0.75 1\n"
+            << "node 1 \"Nook\" 3 8 15 2 1\n"
+            << "node 2 \"Lamp\" 1 2 -8 2 0\n"
+            << "node 0 \"Bench\" -2 1 0 1 1\n"
+            << "node -1 \"Flat\" 0 0 0 0 1\n"
+            << "node 1 \"Bench\" 8 2 0 1 1\n"
+            << "node -1 \"Large rotation\" 0 0 360000000 1 1\n"
+            << "node 8 \"Pointer\" 0 0 90 1 1\n"
+            << "node -1 \"Larger rotation\" 0 0 1e16 1 1\n";
+
+        Tweny2SceneEditor::SceneDocument document;
+        std::string error;
+        require(document.open(fixture, error), "Unable to open the hierarchy editing fixture");
+        document.select(2);
+        require(!document.canMoveSelectedSibling(false) && document.canMoveSelectedSibling(true),
+                "Only later siblings may follow the first sibling");
+        require(document.moveSelectedSibling(true), "Expected to move the sign after the bench");
+        const auto left = static_cast<int>(nodeIndex(document, "Left", -1));
+        auto sign = nodeIndex(document, "Sign", left);
+        require(sign > nodeIndex(document, "Bench", left) && document.selected() == sign &&
+                !document.canMoveSelectedSibling(true), "Reorder must preserve the branch selection and stop at its sibling boundary");
+        require(nodeIndex(document, "Lamp", static_cast<int>(sign)) > sign && document.asset().validate(error),
+                "Reorder must preserve children and keep parents before children in the asset");
+        require(document.undo() && !document.dirty() && document.selected() == 2, "Undo must restore the saved order and selection");
+        require(document.redo() && document.selected() == sign, "Redo must restore the moved branch and selection");
+
+        const auto lamp = nodeIndex(document, "Lamp", static_cast<int>(sign));
+        require(!document.reparentSelected(lamp, error) && !error.empty(), "Moving a branch under a descendant must fail");
+        require(!document.reparentSelected(nodeIndex(document, "Flat", -1), error) && !error.empty(),
+                "A parent with zero world scale must reject the move");
+        require(document.reparentSelected(static_cast<std::size_t>(left), error) && document.selected() == sign,
+                "Choosing the current parent must succeed without changing the branch");
+        require(document.undo() && !document.dirty() && document.redo(), "Failed moves and same-parent moves must leave undo history intact");
+        document.select(nodeIndex(document, "Bench", left));
+        const auto right = nodeIndex(document, "Right", -1);
+        require(!document.reparentSelected(right, error) && !error.empty(), "A duplicate sibling name must reject the move");
+        document.select(nodeIndex(document, "Large rotation", -1));
+        require(!document.reparentSelected(nodeIndex(document, "Larger rotation", -1), error) && !error.empty(),
+                "Reject an angle that looks equivalent at the branch root but changes a descendant's orientation");
+        document.select(sign);
+
+        Tweny2::AssetManager assets;
+        const auto originalScene = document.asset().instantiate(assets, nullptr, error);
+        require(originalScene != nullptr, "Expected the original scene hierarchy to instantiate");
+        const auto* originalParent = originalScene->root().findChild("Left");
+        const auto* originalSign = originalParent ? originalParent->findChild("Sign") : nullptr;
+        const auto* originalLamp = originalSign ? originalSign->findChild("Lamp") : nullptr;
+        require(originalLamp != nullptr, "Expected the lamp to remain under the sign after sibling edits");
+        const auto original = originalLamp->worldTransform();
+        require(document.reparentSelected(right, error), "Expected to move the sign and its children to a different parent");
+        const auto newRight = static_cast<int>(nodeIndex(document, "Right", -1));
+        sign = nodeIndex(document, "Sign", newRight);
+        require(document.selected() == sign && sign > nodeIndex(document, "Bench", newRight),
+                "Reparent must select the relocated branch and append it to the destination siblings");
+        require(document.save(fixture, Tweny2::AssetSaveMode::Replace, error) && document.open(fixture, error),
+                "Expected to save and reopen the changed hierarchy");
+        const auto reopened = document.asset().instantiate(assets, nullptr, error);
+        require(reopened != nullptr, "Expected the saved hierarchy to instantiate");
+        const auto* movedParent = reopened->root().findChild("Right");
+        const auto* movedSign = movedParent ? movedParent->findChild("Sign") : nullptr;
+        const auto* movedLamp = movedSign ? movedSign->findChild("Lamp") : nullptr;
+        require(movedLamp && !movedLamp->isVisible(), "Reparenting must preserve the branch hierarchy and child properties");
+        const auto relocated = movedLamp->worldTransform();
+        const auto originalPoint = original.transformPoint({3, 5});
+        require(at(relocated.position, original.position.x, original.position.y) &&
+                at(relocated.transformPoint({3, 5}), originalPoint.x, originalPoint.y),
+                "Reparenting under a rotated and negatively scaled parent must preserve the subtree's world transform");
+    }
 }
 
 int main() {
@@ -344,6 +430,7 @@ int main() {
         testSprite(renderer.get());
         testSceneAsset(renderer.get());
         testTilemapScene(renderer.get());
+        testSceneHierarchyEdits();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;
