@@ -3,6 +3,35 @@
 #include <cmath>
 
 namespace Tweny2 {
+    void Sprite2D::setTexture(Texture* texture) {
+        if (texture != m_texture) {
+            m_texture = texture;
+            clearAnimation();
+        }
+    }
+
+    void Sprite2D::setRegion(std::optional<SDL_Rect> region) {
+        m_region = region;
+        clearAnimation();
+    }
+
+    bool Sprite2D::setAnimation(SpriteAnimationData data) {
+        if (!m_texture || !m_texture->isValid() || !m_region || data.frameCount < 2 ||
+            !std::isfinite(data.secondsPerFrame) || data.secondsPerFrame <= 0.0f) {
+            return false;
+        }
+        const auto& region = *m_region;
+        const int width = m_texture->getWidth();
+        const int height = m_texture->getHeight();
+        if (region.x < 0 || region.y < 0 || region.w <= 0 || region.h <= 0 ||
+            region.x >= width || region.y > height - region.h || data.frameCount > (width - region.x) / region.w) {
+            return false;
+        }
+        m_animation.setup(m_texture, data.frameCount, data.secondsPerFrame);
+        m_animation.setPaused(false);
+        return true;
+    }
+
     void Sprite2D::onDraw(SDL_Renderer* renderer, const Transform2D& transform) const {
         if (!renderer || !m_texture || !m_texture->isValid()) {
             return;
@@ -10,7 +39,8 @@ namespace Tweny2 {
 
         const int width = m_texture->getWidth();
         const int height = m_texture->getHeight();
-        const SDL_Rect source = m_region.value_or(SDL_Rect{0, 0, width, height});
+        SDL_Rect source = m_region.value_or(SDL_Rect{0, 0, width, height});
+        source.x += m_animation.currentFrame() * source.w;
         if (source.x < 0 || source.y < 0 || source.w <= 0 || source.h <= 0 ||
             source.x > width - source.w || source.y > height - source.h) {
             return;

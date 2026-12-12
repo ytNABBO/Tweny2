@@ -52,6 +52,11 @@ namespace Tweny2 {
                     auto& sprite = parent.addChild<Sprite2D>(texture);
                     sprite.setOrigin(data.sprite->origin);
                     sprite.setRegion(data.sprite->region);
+                    if (data.sprite->animation && !sprite.setAnimation(*data.sprite->animation)) {
+                        error = "sprite '" + data.name + "' has an animation strip outside texture '" +
+                                data.sprite->texturePath.u8string() + "'";
+                        return nullptr;
+                    }
                     instance = &sprite;
                 } else if (data.tilemapPath) {
                     Tilemap map;

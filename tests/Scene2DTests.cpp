@@ -272,6 +272,62 @@ namespace {
                 "The player must be able to move past the rotated wall on walkable tiles");
     }
 
+    void testAnimatedScene(SDL_Renderer* renderer) {
+        const auto folder = fs::path("scene files");
+        const auto path = folder / "animated sprite.tweny2scene";
+        std::ofstream(path, std::ios::binary)
+            << "TWENY2_SCENE 3\n"
+            << "node -1 \"Runner group\" 32 24 90 2 1\n"
+            << "animated_sprite 0 \"Runner\" 3 4 0 1 1 \"../scene-sprite.bmp\" 1 2 0 0 4 4 2 0.125\n";
+
+        std::string error;
+        Tweny2::Scene2DAsset asset;
+        require(asset.load(path, error), "Expected to load a version 3 scene sprite animation");
+        const auto saved = folder / "animated sprite copy.tweny2scene";
+        require(asset.save(saved, error) && readText(saved) == readText(path),
+                "Expected to preserve the first frame, count, timing and relative texture path");
+
+        Tweny2::AssetManager assets;
+        auto scene = asset.instantiate(assets, renderer, error);
+        auto independent = asset.instantiate(assets, renderer, error);
+        require(scene && independent, "Expected two independent animation instances");
+        scene->setViewOffset({2, 3});
+        independent->setViewOffset({2, 3});
+
+        const std::array<Uint8, 4> red{255, 0, 0, 255};
+        const std::array<Uint8, 4> green{0, 255, 0, 255};
+        const auto frame = [&](Tweny2::Scene2D& instance) {
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            instance.render();
+            return pixelAt(renderer, 22, 31);
+        };
+        require(frame(*scene) == red, "Animation must start with the first crop and retain the sprite transform and pivot");
+        scene->update(0.375f);
+        require(frame(*scene) == green && frame(*independent) == red,
+                "A multi-frame update must loop and preserve the other instance's frame");
+        scene->update(0.0625f);
+        require(frame(*scene) == green, "A partial update must hold the current frame");
+        scene->update(0.0625f);
+        require(frame(*scene) == red, "Animation must carry elapsed time between updates and return to the first crop");
+
+        auto invalid = asset;
+        invalid.nodes[1].sprite->animation->frameCount = 3;
+        require(!invalid.instantiate(assets, renderer, error) && error.find("Runner") != std::string::npos,
+                "Reject an animation whose last frame exceeds the texture and report the node");
+        invalid.nodes[1].sprite->animation->frameCount = 1;
+        require(!invalid.save(saved, error) && readText(saved) == readText(path),
+                "An invalid animation must preserve an existing destination");
+        const auto oldVersionPath = folder / "unsupported animation version.tweny2scene";
+        std::ofstream(oldVersionPath) << "TWENY2_SCENE 2\n"
+            << "animated_sprite -1 \"Runner\" 0 0 0 1 1 \"../scene-sprite.bmp\" 0 0 0 0 4 4 2 0.125\n";
+        require(!asset.load(oldVersionPath, error) && asset.nodes.size() == 2,
+                "An animated row in an older format must leave the loaded scene intact");
+        independent.reset();
+        scene.reset();
+        assets.clear();
+    }
+
     void testTilemapScene(SDL_Renderer* renderer) {
         const fs::path project = "tilemap project";
         const auto mapPath = project / "maps" / "room map.tweny2map";
@@ -462,6 +518,7 @@ int main() {
         testSprite(renderer.get());
         testSceneAsset(renderer.get());
         testTilemapScene(renderer.get());
+        testAnimatedScene(renderer.get());
         testSceneHierarchyEdits();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';

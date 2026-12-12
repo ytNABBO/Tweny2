@@ -202,11 +202,18 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT SPRITE", enabled);
             const auto& sprite = *node.sprite;
             drawProperty(renderer, x, panel.y + 330, width, "TEXTURE", sprite.texturePath.filename().u8string());
-            drawProperty(renderer, x, panel.y + 368, width, "PIVOT X, Y", coordinates(sprite.origin));
+            if (sprite.animation) {
+                const auto& loop = *sprite.animation;
+                drawProperty(renderer, x, panel.y + 368, width / 2, "PIVOT X, Y", coordinates(sprite.origin));
+                drawProperty(renderer, x + width / 2, panel.y + 368, width / 2, "FRAMES / SEC EACH",
+                             std::to_string(loop.frameCount) + " / " + number(loop.secondsPerFrame));
+            } else {
+                drawProperty(renderer, x, panel.y + 368, width, "PIVOT X, Y", coordinates(sprite.origin));
+            }
             const auto region = sprite.region;
             const auto regionText = region ? std::to_string(region->x) + ", " + std::to_string(region->y) + " / " +
                                             std::to_string(region->w) + " x " + std::to_string(region->h) : "Full image";
-            drawProperty(renderer, x, panel.y + 406, width, "REGION", regionText);
+            drawProperty(renderer, x, panel.y + 406, width, sprite.animation ? "FIRST FRAME" : "REGION", regionText);
         }
 
         void drawCanvasHandle(SDL_Renderer* renderer, const SDL_Rect& canvas, SDL_FPoint anchor) {
@@ -227,13 +234,15 @@ namespace Tweny2SceneEditor {
             SDL_RenderSetClipRect(renderer, nullptr);
         }
 
-        void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status, bool playing) {
+        void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status,
+                        bool playing, bool animationsPaused) {
             const int y = layout.height - FOOTER_HEIGHT + 10;
             fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
             fill(renderer, {0, y, layout.width, 1}, BORDER);
             drawText(renderer, status, MARGIN, y + 7, 2, TEXT, layout.width - 2 * MARGIN);
-            const auto hint = playing ? "WASD or arrows to move   Esc or F5 to stop" :
-                                        "Drag handle to move   Middle drag to pan   Ctrl+S save   F5 play";
+            const auto hint = playing ? "WASD or arrows to move   Esc or F5 to stop" : animationsPaused ?
+                "Drag handle   Middle drag pan   Ctrl+S save   F5 play   Space resume" :
+                "Drag handle   Middle drag pan   Ctrl+S save   F5 play   Space pause";
             drawText(renderer, hint, MARGIN, y + 28, 2, MUTED, layout.width - 2 * MARGIN);
         }
     }
@@ -335,7 +344,8 @@ namespace Tweny2SceneEditor {
 
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
-                         std::optional<SDL_FPoint> anchor, SceneViewMode mode, std::string_view status) {
+                         std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
+                         std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
         drawToolbar(renderer, layout, document, mode);
         drawHierarchy(renderer, layout, document, rows, firstRow, mode);
@@ -344,6 +354,6 @@ namespace Tweny2SceneEditor {
         if (anchor) {
             drawCanvasHandle(renderer, layout.canvas, *anchor);
         }
-        drawFooter(renderer, layout, status, playing);
+        drawFooter(renderer, layout, status, playing, animationsPaused);
     }
 }

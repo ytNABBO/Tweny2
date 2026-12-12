@@ -39,7 +39,8 @@ namespace {
         return text.str();
     }
 
-    bool readNumber(const std::string& text, float& value) {
+    template<class Number>
+    bool readNumber(const std::string& text, Number& value) {
         std::istringstream input(text);
         input.imbue(std::locale::classic());
         return (input >> value) && std::isfinite(value) && (input >> std::ws).eof();
@@ -103,10 +104,9 @@ namespace {
         const std::string& status() const { return m_status; }
 
         void run() {
+            m_previousFrameTick = SDL_GetPerformanceCounter();
             while (m_running) {
-                if (m_playtest) {
-                    updatePlaytest();
-                }
+                updatePreview();
                 render();
                 SDL_Event event;
                 if (SDL_WaitEventTimeout(&event, 16)) {
@@ -251,7 +251,7 @@ namespace {
             const auto mode = m_playtest ? SceneViewMode::Playing :
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
-                            m_playtest ? std::nullopt : anchor(), mode, m_status);
+                            m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -348,6 +348,10 @@ namespace {
                     fields.spriteRegion = std::to_string(region.x) + " " + std::to_string(region.y) + " " +
                                           std::to_string(region.w) + " " + std::to_string(region.h);
                 }
+                if (sprite.animation) {
+                    fields.spriteFrameCount = std::to_string(sprite.animation->frameCount);
+                    fields.spriteFrameTime = numberText(sprite.animation->secondsPerFrame);
+                }
             }
             m_addingAsset = adding;
             m_dialog.open(FileDialogMode::SceneSprite, fields);
@@ -391,11 +395,33 @@ namespace {
                 m_dialog.setError("Enter a texture path, numeric origin, and four atlas integers or a blank region.");
                 return;
             }
+            if (!fields.spriteFrameCount.empty() || !fields.spriteFrameTime.empty()) {
+                Tweny2::SpriteAnimationData animation;
+                if (!sprite.region || !readNumber(fields.spriteFrameCount, animation.frameCount) ||
+                    animation.frameCount < 2 || !readNumber(fields.spriteFrameTime, animation.secondsPerFrame) ||
+                    animation.secondsPerFrame <= 0.0f) {
+                    m_dialog.setError("Enter a first-frame region, at least two frames, and positive seconds per frame.");
+                    return;
+                }
+                sprite.animation = animation;
+            }
             const auto base = m_document.path().empty() ? fs::current_path() : m_document.path().parent_path();
             sprite.texturePath = fs::weakly_canonical(base / fs::u8path(fields.tilesetPath));
             auto node = m_addingAsset ? Tweny2::Scene2DNodeData{} : *selection();
             node.sprite = std::move(sprite);
             std::string error;
+            if (node.sprite->animation) {
+                auto standalone = node;
+                standalone.parent = -1;
+                if (standalone.name.empty()) {
+                    standalone.name = "Sprite";
+                }
+                const Tweny2::Scene2DAsset candidate{{std::move(standalone)}};
+                if (!candidate.instantiate(m_assets, m_renderer.get(), error)) {
+                    m_dialog.setError(std::move(error));
+                    return;
+                }
+            }
             if (applyAsset(std::move(node), m_addingAsset, error)) {
                 m_dialog.close();
                 refresh(m_addingAsset ? "Sprite added." : "Sprite updated.");
@@ -502,16 +528,22 @@ namespace {
                 return;
             }
             m_playtest = std::move(preview);
-            m_lastPlayTick = SDL_GetPerformanceCounter();
+            m_previousFrameTick = SDL_GetPerformanceCounter();
             m_status = "Playtesting " + node->name;
         }
 
-        void updatePlaytest() {
+        void updatePreview() {
             const auto now = SDL_GetPerformanceCounter();
-            const auto elapsed = static_cast<double>(now - m_lastPlayTick) / SDL_GetPerformanceFrequency();
-            m_lastPlayTick = now;
-            const auto movement = Tweny2Editor::playtestMovement(m_window.get());
-            m_playtest->step(movement.x, movement.y, static_cast<float>(elapsed));
+            const auto elapsed = static_cast<double>(now - m_previousFrameTick) / SDL_GetPerformanceFrequency();
+            m_previousFrameTick = now;
+            const auto deltaTime = static_cast<float>(std::min(elapsed, 0.1));
+            if (m_playtest) {
+                const auto movement = Tweny2Editor::playtestMovement(m_window.get());
+                m_playtest->step(movement.x, movement.y, deltaTime);
+            }
+            if (m_preview && (m_playtest || !m_animationsPaused)) {
+                m_preview->update(deltaTime);
+            }
         }
 
         void handlePlaytestEvent(const SDL_Event& event) {
@@ -719,6 +751,10 @@ namespace {
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
                     case SDLK_r: finishDrag(false); reloadAssets(); break;
                     case SDLK_F5: action(SceneAction::Play); break;
+                    case SDLK_SPACE:
+                        m_animationsPaused = !m_animationsPaused;
+                        m_status = m_animationsPaused ? "Animation preview paused." : "Animation preview resumed.";
+                        break;
                     case SDLK_ESCAPE: if (m_drag || m_panning) { finishDrag(false); } else { requestClose(); } break;
                     default: break;
                 }
@@ -803,12 +839,13 @@ namespace {
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
         std::optional<ScenePlaytest> m_playtest;
-        Uint64 m_lastPlayTick = 0;
+        Uint64 m_previousFrameTick = 0;
         SDL_FPoint m_viewOffset = INITIAL_VIEW;
         std::string m_status;
         bool m_addingAsset = false;
         bool m_choosingParent = false;
         bool m_panning = false;
+        bool m_animationsPaused = false;
         bool m_running = true;
     };
 

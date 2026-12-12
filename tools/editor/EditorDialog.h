@@ -26,6 +26,8 @@ namespace Tweny2Editor {
         std::string spriteOriginX = "0";
         std::string spriteOriginY = "0";
         std::string spriteRegion;
+        std::string spriteFrameCount;
+        std::string spriteFrameTime;
     };
 
     class EditorDialog {

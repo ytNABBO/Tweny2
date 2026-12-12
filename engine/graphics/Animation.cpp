@@ -1,4 +1,6 @@
 #include "Animation.h"
+#include <algorithm>
+#include <cmath>
 
 // Avoid name conflicts with other libraries
 namespace Tweny2 {
@@ -6,28 +8,23 @@ namespace Tweny2 {
         m_texture = texture;
         m_frameCount = frameCount;
         m_frameTime = frameTime;
-        m_currentFrame = 0;
-        m_timer = 0.0f;
+        reset();
     }
 
     void Animation::update(float deltaTime) {
-        // If animation is paused or there is no texture, do nothing
-        if (m_paused || !m_texture) {
+        if (m_paused || !m_texture || m_frameCount <= 1 || !std::isfinite(m_frameTime) || m_frameTime <= 0.0f ||
+            !std::isfinite(deltaTime) || deltaTime <= 0.0f) {
             return;
         }
 
-        m_timer += deltaTime;
-
-        // When timer exceeds frameTime, advance to next frame
-        if (m_timer >= m_frameTime) {
-            m_timer = 0.0f;
-            m_currentFrame = (m_currentFrame + 1) % m_frameCount; // % frameCount to return to first frame after last
-        }
+        const double duration = static_cast<double>(m_frameTime) * m_frameCount;
+        const double elapsed = std::fmod(deltaTime, duration);
+        m_elapsedInCycle = std::fmod(m_elapsedInCycle + elapsed, duration);
+        m_currentFrame = static_cast<int>(std::min(m_elapsedInCycle / m_frameTime, static_cast<double>(m_frameCount - 1)));
     }
 
     void Animation::draw(SDL_Renderer* renderer, float x, float y) {
-        // If there is no texture, draw nothing
-        if (!m_texture) {
+        if (!renderer || !m_texture || !m_texture->isValid() || m_frameCount <= 0) {
             return;
         }
 
@@ -56,6 +53,6 @@ namespace Tweny2 {
 
     void Animation::reset() {
         m_currentFrame = 0;
-        m_timer = 0.0f;
+        m_elapsedInCycle = 0.0;
     }
 }

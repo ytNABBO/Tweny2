@@ -46,13 +46,21 @@ namespace Tweny2SceneEditor {
             return SDL_RectEquals(&*first, &*second);
         }
 
+        bool sameAnimation(const std::optional<Tweny2::SpriteAnimationData>& first,
+                           const std::optional<Tweny2::SpriteAnimationData>& second) {
+            if (!first || !second) {
+                return first.has_value() == second.has_value();
+            }
+            return first->frameCount == second->frameCount && first->secondsPerFrame == second->secondsPerFrame;
+        }
+
         bool sameSprite(const std::optional<Tweny2::Scene2DSpriteData>& first,
                         const std::optional<Tweny2::Scene2DSpriteData>& second) {
             if (!first || !second) {
                 return first.has_value() == second.has_value();
             }
             return first->texturePath == second->texturePath && samePoint(first->origin, second->origin) &&
-                   sameRegion(first->region, second->region);
+                   sameRegion(first->region, second->region) && sameAnimation(first->animation, second->animation);
         }
 
         bool sameProperties(const Tweny2::Scene2DNodeData& first, const Tweny2::Scene2DNodeData& second) {

@@ -62,6 +62,8 @@ namespace Tweny2Editor {
             {&FileDialogFields::spriteOriginX, "Origin X", "0", 1, 0, FieldKind::Text},
             {&FileDialogFields::spriteOriginY, "Origin Y", "0", 1, 1, FieldKind::Text},
             {&FileDialogFields::spriteRegion, "Atlas region (X Y width height)", "Entire image", 2, -1, FieldKind::Text},
+            {&FileDialogFields::spriteFrameCount, "Frame count", "Blank for static", 3, 0, FieldKind::Number},
+            {&FileDialogFields::spriteFrameTime, "Seconds per frame", "0.15", 3, 1, FieldKind::Text},
         };
 
         struct DialogSpec {
@@ -85,7 +87,9 @@ namespace Tweny2Editor {
                 case FileDialogMode::SaveSceneAs:
                     return {SCENE_PATH_FIELDS, 1, "SAVE SCENE AS", "SAVE AS", "Ctrl+V paste   Esc cancel"};
                 case FileDialogMode::SceneTransform: return {SCENE_TRANSFORM_FIELDS, 5, "NODE TRANSFORM", "APPLY"};
-                case FileDialogMode::SceneSprite: return {SCENE_SPRITE_FIELDS, 4, "SPRITE PROPERTIES", "APPLY"};
+                case FileDialogMode::SceneSprite:
+                    return {SCENE_SPRITE_FIELDS, 6, "SPRITE PROPERTIES", "APPLY",
+                            "First frame's region for animation   Tab next field   Esc cancel"};
                 case FileDialogMode::SceneTilemap:
                     return {MAP_FIELDS, 1, "TILEMAP REFERENCE", "APPLY", "Use a .tweny2map file   Ctrl+V paste   Esc cancel"};
             }

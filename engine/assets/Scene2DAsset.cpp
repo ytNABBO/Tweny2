@@ -1,6 +1,5 @@
 #include "Scene2DAsset.h"
 
-#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -17,6 +16,7 @@ namespace Tweny2 {
         constexpr std::string_view FORMAT = "TWENY2_SCENE";
         constexpr std::string_view BASE_VERSION = "1";
         constexpr std::string_view TILEMAP_VERSION = "2";
+        constexpr std::string_view ANIMATION_VERSION = "3";
         constexpr int MAX_DEPTH = 256;
 
         bool validText(std::string_view text) {
@@ -55,7 +55,7 @@ namespace Tweny2 {
             return (line >> number) && atTokenEnd(line);
         }
 
-        bool readSprite(std::istringstream& line, Scene2DSpriteData& sprite, std::string& error) {
+        bool readSprite(std::istringstream& line, Scene2DSpriteData& sprite, bool animated, std::string& error) {
             std::string texture;
             if (!readQuoted(line, texture) || !validText(texture) ||
                 !readNumber(line, sprite.origin.x) || !readNumber(line, sprite.origin.y)) {
@@ -63,28 +63,44 @@ namespace Tweny2 {
                 return false;
             }
             sprite.texturePath = std::filesystem::u8path(texture);
-            if (!atLineEnd(line)) {
-                SDL_Rect region;
-                if (!readNumber(line, region.x) || !readNumber(line, region.y) ||
-                    !readNumber(line, region.w) || !readNumber(line, region.h) || !atLineEnd(line)) {
-                    error = "expected four integers for the sprite region";
+            if (!animated && atLineEnd(line)) {
+                return true;
+            }
+            SDL_Rect region;
+            if (!readNumber(line, region.x) || !readNumber(line, region.y) ||
+                !readNumber(line, region.w) || !readNumber(line, region.h)) {
+                error = "expected four integers for the sprite region";
+                return false;
+            }
+            sprite.region = region;
+            if (animated) {
+                auto& animation = sprite.animation.emplace();
+                if (!readNumber(line, animation.frameCount) || !readNumber(line, animation.secondsPerFrame)) {
+                    error = "expected a frame count and seconds per frame after the first frame region";
                     return false;
                 }
-                sprite.region = region;
+            }
+            if (!atLineEnd(line)) {
+                error = "unexpected data after the sprite declaration";
+                return false;
             }
             return true;
         }
 
-        bool readNode(std::istringstream& line, bool allowTilemaps, Scene2DNodeData& node, std::string& error) {
+        bool readNode(std::istringstream& line, std::string_view version, Scene2DNodeData& node, std::string& error) {
             std::string kind;
             line >> kind;
-            if (kind == "tilemap" && !allowTilemaps) {
-                error = "tilemap nodes require scene version 2";
+            const bool animated = kind == "animated_sprite";
+            if (kind == "tilemap" && version == BASE_VERSION) {
+                error = "tilemap nodes require scene version 2 or later";
                 return false;
             }
-            if (kind != "node" && kind != "sprite" && kind != "tilemap") {
-                error = allowTilemaps ? "expected a 'node', 'sprite', or 'tilemap' declaration" :
-                                        "expected a 'node' or 'sprite' declaration";
+            if (animated && version != ANIMATION_VERSION) {
+                error = "animated sprites require scene version 3";
+                return false;
+            }
+            if (kind != "node" && kind != "sprite" && kind != "tilemap" && !animated) {
+                error = "unknown scene node declaration '" + kind + "'";
                 return false;
             }
             auto& transform = node.transform;
@@ -97,8 +113,8 @@ namespace Tweny2 {
                 return false;
             }
             node.visible = visible == "1";
-            if (kind == "sprite") {
-                return readSprite(line, node.sprite.emplace(), error);
+            if (kind == "sprite" || animated) {
+                return readSprite(line, node.sprite.emplace(), animated, error);
             }
             if (kind == "tilemap") {
                 std::string filename;
@@ -125,12 +141,29 @@ namespace Tweny2 {
                 error = "sprite origin coordinates must be finite";
                 return false;
             }
+            constexpr int limit = std::numeric_limits<int>::max();
             if (sprite.region) {
                 const auto& region = *sprite.region;
-                const int limit = std::numeric_limits<int>::max();
                 if (region.x < 0 || region.y < 0 || region.w <= 0 || region.h <= 0 ||
                     region.x > limit - region.w || region.y > limit - region.h) {
                     error = "sprite regions need non-negative coordinates and positive dimensions within integer range";
+                    return false;
+                }
+            }
+            if (sprite.animation) {
+                if (!sprite.region) {
+                    error = "an animated sprite needs a region for its first frame";
+                    return false;
+                }
+                const auto& animation = *sprite.animation;
+                if (animation.frameCount < 2 || !std::isfinite(animation.secondsPerFrame) ||
+                    animation.secondsPerFrame <= 0.0f) {
+                    error = "sprite animation needs at least two frames and positive, finite seconds per frame";
+                    return false;
+                }
+                const auto& region = *sprite.region;
+                if (animation.frameCount > (limit - region.x) / region.w) {
+                    error = "the horizontal sprite animation strip exceeds the integer range";
                     return false;
                 }
             }
@@ -212,6 +245,19 @@ namespace Tweny2 {
             data << ' ' << std::quoted(reference.generic_u8string());
             return true;
         }
+
+        std::string_view requiredVersion(const std::vector<Scene2DNodeData>& nodes) {
+            auto version = BASE_VERSION;
+            for (const auto& node : nodes) {
+                if (node.sprite && node.sprite->animation) {
+                    return ANIMATION_VERSION;
+                }
+                if (node.tilemapPath) {
+                    version = TILEMAP_VERSION;
+                }
+            }
+            return version;
+        }
     }
 
     bool Scene2DAsset::validate(std::string& error) const {
@@ -254,12 +300,12 @@ namespace Tweny2 {
             std::getline(file, text);
             line.str(text);
             if (!(line >> format >> version) || format != FORMAT ||
-                (version != BASE_VERSION && version != TILEMAP_VERSION) || !atLineEnd(line)) {
-                error = "expected 'TWENY2_SCENE 1' or 'TWENY2_SCENE 2'" + location(path, 1);
+                (version != BASE_VERSION && version != TILEMAP_VERSION && version != ANIMATION_VERSION) ||
+                !atLineEnd(line)) {
+                error = "expected a TWENY2_SCENE header with version 1, 2, or 3" + location(path, 1);
                 return false;
             }
             const auto directory = source.parent_path();
-            const bool allowTilemaps = version == TILEMAP_VERSION;
 
             Scene2DAsset next;
             TreeValidation tree;
@@ -273,7 +319,7 @@ namespace Tweny2 {
                 line.clear();
                 line.str(text);
                 Scene2DNodeData node;
-                if (!readNode(line, allowTilemaps, node, error) || !tree.addNode(node, error) ||
+                if (!readNode(line, version, node, error) || !tree.addNode(node, error) ||
                     (node.sprite && !resolveReference(node.sprite->texturePath, directory, "texture", error)) ||
                     (node.tilemapPath && !resolveReference(*node.tilemapPath, directory, "tilemap", error))) {
                     error += location(path, lineNumber);
@@ -305,16 +351,16 @@ namespace Tweny2 {
             }
             const auto destination = std::filesystem::absolute(path);
             const auto directory = std::filesystem::weakly_canonical(destination.parent_path());
-            const bool hasTilemaps = std::any_of(nodes.begin(), nodes.end(), [](const Scene2DNodeData& node) {
-                return node.tilemapPath.has_value();
-            });
             std::ostringstream data;
             data.imbue(std::locale::classic());
-            data << FORMAT << ' ' << (hasTilemaps ? TILEMAP_VERSION : BASE_VERSION) << '\n'
+            data << FORMAT << ' ' << requiredVersion(nodes) << '\n'
                  << std::setprecision(std::numeric_limits<float>::max_digits10);
             for (const auto& node : nodes) {
                 const auto& transform = node.transform;
-                const char* kind = node.sprite ? "sprite" : node.tilemapPath ? "tilemap" : "node";
+                const char* kind = node.tilemapPath ? "tilemap" : "node";
+                if (node.sprite) {
+                    kind = node.sprite->animation ? "animated_sprite" : "sprite";
+                }
                 data << kind << ' ' << node.parent << ' ' << std::quoted(node.name) << ' '
                      << transform.position.x << ' ' << transform.position.y << ' ' << transform.rotation << ' '
                      << transform.scale << ' ' << (node.visible ? '1' : '0');
@@ -327,6 +373,9 @@ namespace Tweny2 {
                     if (sprite.region) {
                         const auto& region = *sprite.region;
                         data << ' ' << region.x << ' ' << region.y << ' ' << region.w << ' ' << region.h;
+                    }
+                    if (sprite.animation) {
+                        data << ' ' << sprite.animation->frameCount << ' ' << sprite.animation->secondsPerFrame;
                     }
                 }
                 if (node.tilemapPath && !writeReference(data, *node.tilemapPath, directory, "tilemap", error)) {

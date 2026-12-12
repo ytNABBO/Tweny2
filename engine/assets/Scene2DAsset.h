@@ -2,6 +2,7 @@
 
 #include "AssetFile.h"
 #include "core/Scene2D.h"
+#include "graphics/Sprite2D.h"
 
 #include <filesystem>
 #include <memory>
@@ -16,6 +17,8 @@ namespace Tweny2 {
         std::filesystem::path texturePath;
         SDL_FPoint origin{};
         std::optional<SDL_Rect> region;
+        // Animated sprites use the region as the first frame of a horizontal strip.
+        std::optional<SpriteAnimationData> animation = std::nullopt;
     };
 
     struct Scene2DNodeData {

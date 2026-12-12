@@ -21,13 +21,14 @@ namespace Tweny2 {
             void reset(); // Resets the animation to the first frame
             
             void setPaused(bool paused) { m_paused = paused; } // Pauses or resumes the animation
+            int currentFrame() const { return m_currentFrame; }
         
         private:
             Texture* m_texture = nullptr; // Spritesheet to read frames from
             int m_frameCount = 1; // Total number of frames
             int m_currentFrame = 0; // Current frame
             float m_frameTime = 0.15f; // Seconds per frame
-            float m_timer = 0.0f; // Accumulated timer
+            double m_elapsedInCycle = 0.0;
             bool m_paused = false; // If true, animation does not advance
     };
 }
