@@ -10,6 +10,7 @@
 
 namespace Tweny2 {
     class Scene2D;
+    class SceneInstance2D;
 
     struct Transform2D {
         SDL_FPoint position{0.0f, 0.0f};
@@ -67,6 +68,7 @@ namespace Tweny2 {
 
     private:
         friend class Scene2D;
+        friend class SceneInstance2D;
 
         bool traversalActive() const;
         void updateTree(float deltaTime);

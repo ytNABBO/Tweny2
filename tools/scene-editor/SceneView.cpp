@@ -30,6 +30,7 @@ namespace Tweny2SceneEditor {
         constexpr SDL_Color SELECTION{35, 65, 69, 255};
         constexpr SDL_Color SPRITE{255, 195, 121, 255};
         constexpr SDL_Color TILEMAP{165, 190, 255, 255};
+        constexpr SDL_Color LINKED_SCENE{218, 172, 247, 255};
         constexpr SDL_Color WORKSPACE{13, 20, 29, 255};
 
         using Tweny2Editor::Ui::drawButton;
@@ -69,6 +70,7 @@ namespace Tweny2SceneEditor {
             const bool playing = mode == SceneViewMode::Playing;
             drawButton(renderer, button(layout, SceneAction::Play), playing ? "STOP" : "PLAY",
                        playing || (enabled && mapSelected), playing);
+            drawButton(renderer, button(layout, SceneAction::AddScene), "+ SCENE", enabled);
         }
 
         void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
@@ -114,9 +116,13 @@ namespace Tweny2SceneEditor {
                 }
                 const int indentation = 11 * std::min(row.depth + 1, 9);
                 const int iconX = item.x + indentation;
-                const SDL_Color icon = !node.visible ? MUTED : node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT;
+                const SDL_Color icon = !node.visible ? MUTED : node.scenePath ? LINKED_SCENE :
+                                       node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT;
                 fill(renderer, {iconX - 6, item.y + 10, 4, 1}, BORDER);
-                if (node.tilemapPath) {
+                if (node.scenePath) {
+                    outline(renderer, {iconX + 2, item.y + 6, 6, 6}, icon);
+                    outline(renderer, {iconX, item.y + 8, 6, 6}, icon);
+                } else if (node.tilemapPath) {
                     for (int y : {0, 4}) {
                         for (int x : {0, 4}) {
                             fill(renderer, {iconX + x, item.y + 7 + y, 3, 3}, icon);
@@ -178,8 +184,9 @@ namespace Tweny2SceneEditor {
 
             const auto& node = document.asset().nodes[*selected];
             const auto& transform = node.transform;
-            drawText(renderer, node.tilemapPath ? "TILEMAP" : node.sprite ? "SPRITE" : "NODE", x, panel.y + 47, 1,
-                     node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT, width);
+            drawText(renderer, node.scenePath ? "LINKED SCENE" : node.tilemapPath ? "TILEMAP" : node.sprite ? "SPRITE" : "NODE",
+                     x, panel.y + 47, 1, node.scenePath ? LINKED_SCENE : node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT,
+                     width);
             drawText(renderer, node.name, x, panel.y + 63, 2, TEXT, width);
             drawButton(renderer, button(layout, SceneAction::Transform), "EDIT TRANSFORM", enabled);
 
@@ -189,11 +196,16 @@ namespace Tweny2SceneEditor {
 
             drawText(renderer, node.visible ? "Visible" : "Hidden", x, panel.y + 235, 2, TEXT, width - 94);
             drawButton(renderer, button(layout, SceneAction::ToggleVisible), node.visible ? "HIDE" : "SHOW", enabled);
-            if (!node.sprite && !node.tilemapPath) {
+            if (!node.sprite && !node.tilemapPath && !node.scenePath) {
                 return;
             }
 
             fill(renderer, {x, panel.y + 271, width, 1}, BORDER);
+            if (node.scenePath) {
+                drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT SCENE", enabled);
+                drawProperty(renderer, x, panel.y + 330, width, "SOURCE SCENE", node.scenePath->filename().u8string());
+                return;
+            }
             if (node.tilemapPath) {
                 drawButton(renderer, button(layout, SceneAction::EditAsset), "EDIT MAP", enabled);
                 drawProperty(renderer, x, panel.y + 330, width, "MAP FILE", node.tilemapPath->filename().u8string());
@@ -277,6 +289,7 @@ namespace Tweny2SceneEditor {
         placeToolbar(SceneAction::Redo, 66);
         placeToolbar(SceneAction::AddTilemap, 72, 16);
         placeToolbar(SceneAction::Play, 78);
+        placeToolbar(SceneAction::AddScene, 96);
 
         const int actionsY = WORKSPACE_Y + 34;
         layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};

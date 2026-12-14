@@ -68,7 +68,8 @@ namespace Tweny2SceneEditor {
             const auto& after = second.transform;
             return first.name == second.name && first.visible == second.visible && samePoint(before.position, after.position) &&
                    before.rotation == after.rotation && before.scale == after.scale &&
-                   sameSprite(first.sprite, second.sprite) && first.tilemapPath == second.tilemapPath;
+                   sameSprite(first.sprite, second.sprite) && first.tilemapPath == second.tilemapPath &&
+                   first.scenePath == second.scenePath;
         }
 
         std::size_t childListIndex(int parent) {
@@ -238,13 +239,14 @@ namespace Tweny2SceneEditor {
             return false;
         }
         node.parent = selected() ? static_cast<int>(*selected()) : -1;
-        const char* baseName = node.tilemapPath ? "Tilemap" : node.sprite ? "Sprite" : "Node";
+        const char* baseName = node.scenePath ? "Scene" : node.tilemapPath ? "Tilemap" : node.sprite ? "Sprite" : "Node";
         node.name = availableName(asset(), node.parent, baseName);
 
         const auto index = asset().nodes.size();
         auto next = asset();
         next.nodes.push_back(std::move(node));
-        if (!next.validate(error)) {
+        const bool valid = next.nodes.back().scenePath ? next.validateSceneLinks(m_path, error) : next.validate(error);
+        if (!valid) {
             return false;
         }
         record(std::move(next), index);
@@ -265,7 +267,9 @@ namespace Tweny2SceneEditor {
         node.parent = previous.parent;
         auto next = asset();
         next.nodes[*index] = std::move(node);
-        if (!next.validate(error)) {
+        const bool linkChanged = next.nodes[*index].scenePath && next.nodes[*index].scenePath != previous.scenePath;
+        const bool valid = linkChanged ? next.validateSceneLinks(m_path, error) : next.validate(error);
+        if (!valid) {
             return false;
         }
         record(std::move(next), index);
@@ -350,7 +354,7 @@ namespace Tweny2SceneEditor {
             return false;
         }
         next->asset.nodes[next->selection].transform = *local;
-        if (!next->asset.validate(error)) {
+        if (!next->asset.validateSceneLinks(m_path, error)) {
             return false;
         }
         record(std::move(next->asset), next->selection);

@@ -92,6 +92,8 @@ namespace Tweny2Editor {
                             "First frame's region for animation   Tab next field   Esc cancel"};
                 case FileDialogMode::SceneTilemap:
                     return {MAP_FIELDS, 1, "TILEMAP REFERENCE", "APPLY", "Use a .tweny2map file   Ctrl+V paste   Esc cancel"};
+                case FileDialogMode::SceneLink:
+                    return {SCENE_PATH_FIELDS, 1, "LINKED SCENE", "APPLY", "Use a .tweny2scene file   Ctrl+V paste   Esc cancel"};
             }
             return {MAP_FIELDS, 1, "", ""};
         }

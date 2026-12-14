@@ -17,7 +17,7 @@ namespace Tweny2 {
         constexpr std::string_view BASE_VERSION = "1";
         constexpr std::string_view TILEMAP_VERSION = "2";
         constexpr std::string_view ANIMATION_VERSION = "3";
-        constexpr int MAX_DEPTH = 256;
+        constexpr std::string_view SCENE_INSTANCE_VERSION = "4";
 
         bool validText(std::string_view text) {
             return !text.empty() && text.find_first_of("\r\n") == text.npos && text.find('\0') == text.npos;
@@ -95,11 +95,15 @@ namespace Tweny2 {
                 error = "tilemap nodes require scene version 2 or later";
                 return false;
             }
-            if (animated && version != ANIMATION_VERSION) {
-                error = "animated sprites require scene version 3";
+            if (animated && (version == BASE_VERSION || version == TILEMAP_VERSION)) {
+                error = "animated sprites require scene version 3 or later";
                 return false;
             }
-            if (kind != "node" && kind != "sprite" && kind != "tilemap" && !animated) {
+            if (kind == "scene_instance" && version != SCENE_INSTANCE_VERSION) {
+                error = "scene instances require scene version 4";
+                return false;
+            }
+            if (kind != "node" && kind != "sprite" && kind != "tilemap" && kind != "scene_instance" && !animated) {
                 error = "unknown scene node declaration '" + kind + "'";
                 return false;
             }
@@ -116,13 +120,16 @@ namespace Tweny2 {
             if (kind == "sprite" || animated) {
                 return readSprite(line, node.sprite.emplace(), animated, error);
             }
-            if (kind == "tilemap") {
+            if (kind == "tilemap" || kind == "scene_instance") {
                 std::string filename;
+                const bool linkedScene = kind == "scene_instance";
                 if (!readQuoted(line, filename) || !validText(filename) || !atLineEnd(line)) {
-                    error = "expected a quoted tilemap filename on one line";
+                    error = linkedScene ? "expected a quoted linked scene filename on one line" :
+                                          "expected a quoted tilemap filename on one line";
                     return false;
                 }
-                node.tilemapPath = std::filesystem::u8path(filename);
+                auto& path = linkedScene ? node.scenePath : node.tilemapPath;
+                path = std::filesystem::u8path(filename);
                 return true;
             }
             if (!atLineEnd(line)) {
@@ -179,8 +186,8 @@ namespace Tweny2 {
                     return false;
                 }
                 const int depth = node.parent == -1 ? 1 : m_depths[parentIndex] + 1;
-                if (depth > MAX_DEPTH) {
-                    error = "scene hierarchy exceeds " + std::to_string(MAX_DEPTH) + " levels";
+                if (depth > MAX_SCENE_DEPTH) {
+                    error = "scene hierarchy exceeds " + std::to_string(MAX_SCENE_DEPTH) + " levels";
                     return false;
                 }
                 if (!validText(node.name)) {
@@ -197,8 +204,9 @@ namespace Tweny2 {
                     error = "node transforms must be finite";
                     return false;
                 }
-                if (node.sprite && node.tilemapPath) {
-                    error = "a node can reference only one sprite or tilemap";
+                const int assets = node.sprite.has_value() + node.tilemapPath.has_value() + node.scenePath.has_value();
+                if (assets > 1) {
+                    error = "a node can reference only one sprite, tilemap, or scene";
                     return false;
                 }
                 if (node.sprite && !validateSprite(*node.sprite, error)) {
@@ -206,6 +214,10 @@ namespace Tweny2 {
                 }
                 if (node.tilemapPath && !validFilename(*node.tilemapPath)) {
                     error = "expected a tilemap filename on one line without null bytes";
+                    return false;
+                }
+                if (node.scenePath && !validFilename(*node.scenePath)) {
+                    error = "expected a linked scene filename on one line without null bytes";
                     return false;
                 }
                 m_depths.push_back(depth);
@@ -249,10 +261,12 @@ namespace Tweny2 {
         std::string_view requiredVersion(const std::vector<Scene2DNodeData>& nodes) {
             auto version = BASE_VERSION;
             for (const auto& node : nodes) {
-                if (node.sprite && node.sprite->animation) {
-                    return ANIMATION_VERSION;
+                if (node.scenePath) {
+                    return SCENE_INSTANCE_VERSION;
                 }
-                if (node.tilemapPath) {
+                if (node.sprite && node.sprite->animation) {
+                    version = ANIMATION_VERSION;
+                } else if (node.tilemapPath && version == BASE_VERSION) {
                     version = TILEMAP_VERSION;
                 }
             }
@@ -300,9 +314,10 @@ namespace Tweny2 {
             std::getline(file, text);
             line.str(text);
             if (!(line >> format >> version) || format != FORMAT ||
-                (version != BASE_VERSION && version != TILEMAP_VERSION && version != ANIMATION_VERSION) ||
+                (version != BASE_VERSION && version != TILEMAP_VERSION && version != ANIMATION_VERSION &&
+                 version != SCENE_INSTANCE_VERSION) ||
                 !atLineEnd(line)) {
-                error = "expected a TWENY2_SCENE header with version 1, 2, or 3" + location(path, 1);
+                error = "expected a TWENY2_SCENE header with version 1, 2, 3, or 4" + location(path, 1);
                 return false;
             }
             const auto directory = source.parent_path();
@@ -321,7 +336,8 @@ namespace Tweny2 {
                 Scene2DNodeData node;
                 if (!readNode(line, version, node, error) || !tree.addNode(node, error) ||
                     (node.sprite && !resolveReference(node.sprite->texturePath, directory, "texture", error)) ||
-                    (node.tilemapPath && !resolveReference(*node.tilemapPath, directory, "tilemap", error))) {
+                    (node.tilemapPath && !resolveReference(*node.tilemapPath, directory, "tilemap", error)) ||
+                    (node.scenePath && !resolveReference(*node.scenePath, directory, "linked scene", error))) {
                     error += location(path, lineNumber);
                     return false;
                 }
@@ -350,14 +366,18 @@ namespace Tweny2 {
                 return false;
             }
             const auto destination = std::filesystem::absolute(path);
+            const auto version = requiredVersion(nodes);
+            if (version == SCENE_INSTANCE_VERSION && !validateSceneLinks(destination, error)) {
+                return false;
+            }
             const auto directory = std::filesystem::weakly_canonical(destination.parent_path());
             std::ostringstream data;
             data.imbue(std::locale::classic());
-            data << FORMAT << ' ' << requiredVersion(nodes) << '\n'
+            data << FORMAT << ' ' << version << '\n'
                  << std::setprecision(std::numeric_limits<float>::max_digits10);
             for (const auto& node : nodes) {
                 const auto& transform = node.transform;
-                const char* kind = node.tilemapPath ? "tilemap" : "node";
+                const char* kind = node.scenePath ? "scene_instance" : node.tilemapPath ? "tilemap" : "node";
                 if (node.sprite) {
                     kind = node.sprite->animation ? "animated_sprite" : "sprite";
                 }
@@ -379,6 +399,9 @@ namespace Tweny2 {
                     }
                 }
                 if (node.tilemapPath && !writeReference(data, *node.tilemapPath, directory, "tilemap", error)) {
+                    return false;
+                }
+                if (node.scenePath && !writeReference(data, *node.scenePath, directory, "linked scene", error)) {
                     return false;
                 }
                 data << '\n';

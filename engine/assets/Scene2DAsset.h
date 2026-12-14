@@ -13,6 +13,8 @@
 namespace Tweny2 {
     class AssetManager;
 
+    inline constexpr int MAX_SCENE_DEPTH = 256;
+
     struct Scene2DSpriteData {
         std::filesystem::path texturePath;
         SDL_FPoint origin{};
@@ -28,14 +30,15 @@ namespace Tweny2 {
         Transform2D transform;
         bool visible = true;
         std::optional<Scene2DSpriteData> sprite;
-        // A native tilemap reference. A node can have either a sprite or a tilemap.
+        // A node can hold only one asset.
         std::optional<std::filesystem::path> tilemapPath = std::nullopt;
+        std::optional<std::filesystem::path> scenePath = std::nullopt;
     };
 
     struct Scene2DAsset {
         std::vector<Scene2DNodeData> nodes;
 
-        // Relative textures and tilemaps are resolved from the scene's directory. A failed load preserves this asset.
+        // Relative assets are resolved from the scene's directory. A failed load preserves this asset.
         bool load(const std::filesystem::path& path, std::string& error);
 
         // Relative asset paths supplied by the caller are relative to the working directory.
@@ -44,7 +47,12 @@ namespace Tweny2 {
 
         bool validate(std::string& error) const;
 
-        // Keep the asset manager and its texture cache alive while using the scene.
-        std::unique_ptr<Scene2D> instantiate(AssetManager& assets, SDL_Renderer* renderer, std::string& error) const;
+        // Check linked scene files without loading textures. Pass the file that owns these records, if known.
+        bool validateSceneLinks(const std::filesystem::path& owner, std::string& error) const;
+
+        // Keep the asset manager and its texture cache alive while using the scene. The optional owner identifies
+        // this scene when checking links back to it, including when its current contents are in memory.
+        std::unique_ptr<Scene2D> instantiate(AssetManager& assets, SDL_Renderer* renderer, std::string& error,
+                                             const std::filesystem::path& owner = {}) const;
     };
 }

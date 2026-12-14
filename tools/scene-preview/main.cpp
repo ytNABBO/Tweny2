@@ -26,7 +26,7 @@ namespace {
         bool load(const Tweny2::Scene2DAsset& asset, std::string& error) {
             // A fresh cache lets reload pick up edited textures and preserves the preview on failure.
             auto next = std::make_unique<LoadedScene>();
-            next->scene = asset.instantiate(next->assets, m_renderer, error);
+            next->scene = asset.instantiate(next->assets, m_renderer, error, m_source);
             if (!next->scene) {
                 return false;
             }

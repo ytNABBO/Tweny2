@@ -2,6 +2,7 @@
 #include "assets/AssetManager.h"
 #include "assets/Scene2DAsset.h"
 #include "core/Scene2D.h"
+#include "core/SceneInstance2D.h"
 #include "graphics/Sprite2D.h"
 #include "graphics/Texture.h"
 #include "graphics/Tilemap2D.h"
@@ -328,6 +329,74 @@ namespace {
         assets.clear();
     }
 
+    void testLinkedScenes(SDL_Renderer* renderer) {
+        const auto project = fs::path("linked project");
+        const auto propPath = project / "props" / "lamp.tweny2scene";
+        const auto roomPath = project / "rooms" / "kit.tweny2scene";
+        const auto hostPath = project / "levels" / "host.tweny2scene";
+        for (const auto& path : {propPath, roomPath, hostPath}) {
+            fs::create_directories(path.parent_path());
+        }
+        std::ofstream(propPath) << "TWENY2_SCENE 3\n"
+            << "animated_sprite -1 \"Lamp\" 5 0 0 1 1 \"../../scene-sprite.bmp\" 0 0 0 0 4 4 2 0.125\n";
+        std::ofstream(roomPath) << "TWENY2_SCENE 4\n"
+            << "scene_instance -1 \"Prop\" 4 0 0 1 1 \"../props/lamp.tweny2scene\"\n";
+        std::ofstream(hostPath) << "TWENY2_SCENE 4\n"
+            << "scene_instance -1 \"First\" 20 20 90 2 1 \"../rooms/kit.tweny2scene\"\n"
+            << "scene_instance -1 \"Second\" 32 8 0 1 1 \"../rooms/kit.tweny2scene\"\n"
+            << "node 0 \"Prop\" 12 0 0 1 1\n";
+
+        Tweny2::Scene2DAsset asset;
+        std::string error;
+        require(asset.load(hostPath, error), "Expected to load linked scene declarations");
+        const auto copy = hostPath.parent_path() / "host copy.tweny2scene";
+        require(asset.save(copy, error) && readText(copy) == readText(hostPath),
+                "Linked scenes should round-trip with source-relative paths and authored children");
+
+        Tweny2::AssetManager assets;
+        auto scene = asset.instantiate(assets, renderer, error, hostPath);
+        require(scene != nullptr, "Expected the host scene and both nested links to instantiate");
+        auto* first = dynamic_cast<Tweny2::SceneInstance2D*>(scene->root().findChild("First"));
+        auto* second = dynamic_cast<Tweny2::SceneInstance2D*>(scene->root().findChild("Second"));
+        require(first && second && first->content() && second->content() && first->content() != second->content(),
+                "Each link must create an independent content root");
+        auto* firstContent = first->content();
+        firstContent->setName("Source contents");
+        first->addChild<Tweny2::Node2D>();
+        require(first->content() == firstContent, "Content lookup must identify the source root independently of its name");
+        auto* linkedProp = dynamic_cast<Tweny2::SceneInstance2D*>(first->content()->findChild("Prop"));
+        require(linkedProp && linkedProp->content() && linkedProp->content()->findChild("Lamp") && first->findChild("Prop"),
+                "A linked child must be accessible alongside a same-named host child");
+        const auto* lamp = linkedProp->content()->findChild("Lamp");
+        require(at(lamp->worldTransform().position, 20, 38), "Nested scene content must inherit the host's transform");
+
+        const std::array<Uint8, 4> red{255, 0, 0, 255};
+        const std::array<Uint8, 4> green{0, 255, 0, 255};
+        const std::array<Uint8, 4> black{0, 0, 0, 255};
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        scene->render();
+        require(pixelAt(renderer, 16, 42) == red && pixelAt(renderer, 42, 9) == red,
+                "Both links must render the source scene's first frame");
+        first->setVisible(false);
+        scene->update(0.125f);
+        SDL_RenderClear(renderer);
+        scene->render();
+        require(pixelAt(renderer, 16, 42) == black && pixelAt(renderer, 42, 9) == green,
+                "Visibility and animated playback must work independently across linked instances");
+
+        const auto original = readText(hostPath);
+        const auto backward = hostPath.parent_path() / "backward.tweny2scene";
+        std::ofstream(backward) << "TWENY2_SCENE 4\nscene_instance -1 \"Host\" 0 0 0 1 1 \"host.tweny2scene\"\n";
+        asset.nodes[0].scenePath = backward;
+        require(!asset.validateSceneLinks(hostPath, error) && !error.empty(),
+                "An in-memory edit must reject a link back to its saved owner");
+        require(!asset.save(hostPath, error) && readText(hostPath) == original,
+                "Saving a prospective cycle must preserve the previous file");
+        scene.reset();
+        assets.clear();
+    }
+
     void testTilemapScene(SDL_Renderer* renderer) {
         const fs::path project = "tilemap project";
         const auto mapPath = project / "maps" / "room map.tweny2map";
@@ -519,6 +588,7 @@ int main() {
         testSceneAsset(renderer.get());
         testTilemapScene(renderer.get());
         testAnimatedScene(renderer.get());
+        testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';

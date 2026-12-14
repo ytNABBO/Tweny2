@@ -67,6 +67,8 @@ Use **Up** and **Down** in the **Hierarchy** to change where a branch draws amon
 
 Select a visible tilemap and choose **Play** or press **F5** to test movement through it in the assembled scene, including unsaved scene edits. The player starts at the map's `Player spawn` marker if it is walkable, or near the center on a walkable tile. Move with **WASD** or the arrow keys. The camera follows the player, and the selected map supplies the boundaries and solid layers. Press **Escape**, **F5**, or **Stop** to return to the editor view.
 
+Choose **+ Scene** or press **Ctrl+I** to place a linked `.tweny2scene` under the selected parent. Transform and arrange each instance in the host scene. Use **Edit Scene** in the inspector to change its source path. To change the shared contents, open the source scene, edit and save it, then press **R** in the host editor to refresh the instances while keeping your host edits. Keep the source files with the project when you move it.
+
 Press **Ctrl+S** to save, **Ctrl+Shift+S** to save a copy, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. Use **Delete** or **-** in the hierarchy to remove the selected node and its descendants. The saved scene can be opened in the preview or instantiated by your game's code.
 
 ## Save and preview a 2D scene
@@ -85,6 +87,8 @@ The `TWENY2_SCENE 2` format introduced `tilemap` records. They use the same pare
 
 Scenes with animated sprites use `TWENY2_SCENE 3`. An `animated_sprite` record uses the sprite fields, including the first frame's region, followed by a frame count and seconds per frame. For example, `animated_sprite -1 "Runner" 160 120 0 1 1 "runner.png" 16 24 0 0 32 48 4 0.125` plays four adjacent 32 by 48 pixel frames. Each scene instance starts at the first frame and advances as the game updates the scene.
 
+Scenes with links use `TWENY2_SCENE 4`. A `scene_instance` record adds a quoted source scene path after the common transform and visibility fields. `scene_instance -1 "Lamppost" 160 120 0 1 1 "props/lamppost.tweny2scene"` places a linked scene at (160, 120). A source scene can link to other scenes, with a combined hierarchy limit of 256 levels and an expansion limit of one million linked nodes. Tweny2 rejects circular references.
+
 Open the scene in the desktop preview. Pan with the arrow keys, press **Home** to reset the view, and press **R** to reload after editing the file. **Escape** closes the preview.
 
 ```sh
@@ -102,7 +106,7 @@ if (!asset.load(scenePath, error)) {
     std::cerr << error << '\n';
     return false;
 }
-auto scene = asset.instantiate(m_assets, m_renderer.get(), error);
+auto scene = asset.instantiate(m_assets, m_renderer.get(), error, scenePath);
 if (!scene) {
     std::cerr << error << '\n';
     return false;
@@ -114,6 +118,8 @@ setScene(std::move(scene));
 ```
 
 Use `Scene2DAsset::save()` to write edited asset data from C++. It stores texture and tilemap paths relative to the destination file when possible. A scene's tilemap node is a `Tilemap2D` (include `graphics/Tilemap2D.h`). Call its `markerPosition()` for a marker in world pixels, or use `tilemap().collides()` with a rectangle in map-local pixels. The linked map supplies its layers, solid tile settings, and markers.
+
+A linked scene node is a `SceneInstance2D` (include `core/SceneInstance2D.h`). Use `content()->findChild()` to look up a named child from the source scene. Each link has its own runtime nodes and animation state. Relative links are stored from the host file, and the source scene resolves its own assets from its directory.
 
 ## Edit a tilemap
 

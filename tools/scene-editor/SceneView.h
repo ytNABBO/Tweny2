@@ -16,7 +16,7 @@ namespace Tweny2SceneEditor {
 
     enum class SceneAction {
         New, Open, Save, SaveAs, Undo, Redo, AddNode, AddSprite, AddTilemap, Remove, Transform, EditAsset,
-        ToggleVisible, MoveEarlier, MoveLater, Reparent, Play, Count
+        ToggleVisible, MoveEarlier, MoveLater, Reparent, Play, AddScene, Count
     };
 
     enum class SceneViewMode { Editing, ChoosingParent, Playing };

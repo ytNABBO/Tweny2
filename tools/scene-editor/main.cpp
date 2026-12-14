@@ -163,13 +163,14 @@ namespace {
             m_rows = sceneRows(m_document.asset());
             revealSelection();
             std::string error;
-            m_preview = m_document.asset().instantiate(m_assets, m_renderer.get(), error);
+            m_preview = m_document.asset().instantiate(m_assets, m_renderer.get(), error, m_document.path());
             if (!m_preview) {
                 m_status = "Preview unavailable. " + error;
                 auto layoutOnly = m_document.asset();
                 for (auto& node : layoutOnly.nodes) {
                     node.sprite.reset();
                     node.tilemapPath.reset();
+                    node.scenePath.reset();
                 }
                 m_preview = layoutOnly.instantiate(m_assets, m_renderer.get(), error);
             }
@@ -184,7 +185,7 @@ namespace {
         void reloadAssets() {
             Tweny2::AssetManager assets;
             std::string error;
-            auto preview = m_document.asset().instantiate(assets, m_renderer.get(), error);
+            auto preview = m_document.asset().instantiate(assets, m_renderer.get(), error, m_document.path());
             if (preview) {
                 clearPreview();
                 m_assets = std::move(assets);
@@ -370,6 +371,19 @@ namespace {
             m_dialog.open(FileDialogMode::SceneTilemap, fields);
         }
 
+        void openSceneLink(bool adding) {
+            FileDialogFields fields;
+            if (!adding) {
+                const auto* node = selection();
+                if (!node || !node->scenePath) {
+                    return;
+                }
+                fields.mapPath = node->scenePath->u8string();
+            }
+            m_addingAsset = adding;
+            m_dialog.open(FileDialogMode::SceneLink, fields);
+        }
+
         void submitTransform(const FileDialogFields& fields) {
             auto node = *selection();
             node.name = fields.sceneName;
@@ -451,6 +465,23 @@ namespace {
             return true;
         }
 
+        void submitSceneLink(const fs::path& path) {
+            if (path.empty()) {
+                m_dialog.setError("Choose a .tweny2scene file to link.");
+                return;
+            }
+            const auto base = m_document.path().empty() ? fs::current_path() : m_document.path().parent_path();
+            auto node = m_addingAsset ? Tweny2::Scene2DNodeData{} : *selection();
+            node.scenePath = fs::weakly_canonical(base / path);
+            std::string error;
+            if (applyAsset(std::move(node), m_addingAsset, error)) {
+                m_dialog.close();
+                refresh(m_addingAsset ? "Linked scene added." : "Scene link updated.");
+            } else {
+                m_dialog.setError(std::move(error));
+            }
+        }
+
         void submitDialog() {
             const auto& fields = m_dialog.fields();
             switch (m_dialog.mode()) {
@@ -466,6 +497,7 @@ namespace {
                 case FileDialogMode::SaveSceneAs: saveAs(fs::u8path(fields.mapPath)); break;
                 case FileDialogMode::SceneTransform: submitTransform(fields); break;
                 case FileDialogMode::SceneSprite: submitSprite(fields); break;
+                case FileDialogMode::SceneLink: submitSceneLink(fs::u8path(fields.mapPath)); break;
                 case FileDialogMode::SceneTilemap: {
                     std::string error;
                     if (setTilemap(fs::u8path(fields.mapPath), m_addingAsset, error)) {
@@ -586,6 +618,7 @@ namespace {
                 }
                 case SceneAction::AddSprite: openSprite(true); break;
                 case SceneAction::AddTilemap: openTilemap(true); break;
+                case SceneAction::AddScene: openSceneLink(true); break;
                 case SceneAction::Remove: if (m_document.removeSelected()) { refresh("Node removed."); } break;
                 case SceneAction::MoveEarlier:
                 case SceneAction::MoveLater:
@@ -597,7 +630,9 @@ namespace {
                 case SceneAction::Play: togglePlaytest(); break;
                 case SceneAction::Transform: openTransform(); break;
                 case SceneAction::EditAsset:
-                    if (const auto* node = selection(); node && node->tilemapPath) {
+                    if (const auto* node = selection(); node && node->scenePath) {
+                        openSceneLink(false);
+                    } else if (node && node->tilemapPath) {
                         openTilemap(false);
                     } else {
                         openSprite(false);
@@ -740,6 +775,7 @@ namespace {
                     case SDLK_o: action(SceneAction::Open); break;
                     case SDLK_s: action(shift ? SceneAction::SaveAs : SceneAction::Save); break;
                     case SDLK_m: action(SceneAction::AddTilemap); break;
+                    case SDLK_i: action(SceneAction::AddScene); break;
                     case SDLK_z: action(shift ? SceneAction::Redo : SceneAction::Undo); break;
                     case SDLK_y: action(SceneAction::Redo); break;
                     default: break;
