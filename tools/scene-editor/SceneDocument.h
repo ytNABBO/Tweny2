@@ -23,6 +23,9 @@ namespace Tweny2SceneEditor {
         bool open(const std::filesystem::path& path, std::string& error);
         bool save(const std::filesystem::path& path, Tweny2::AssetSaveMode mode, std::string& error);
 
+        // Save a new scene with the selected branch's root at the origin.
+        bool saveSelectedBranch(const std::filesystem::path& path, std::string& error) const;
+
         bool addNode(Tweny2::Scene2DNodeData node, std::string& error);
         bool editSelected(Tweny2::Scene2DNodeData node, std::string& error);
 

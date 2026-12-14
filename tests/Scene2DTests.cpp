@@ -566,6 +566,85 @@ namespace {
                 at(relocated.transformPoint({3, 5}), originalPoint.x, originalPoint.y),
                 "Reparenting under a rotated and negatively scaled parent must preserve the subtree's world transform");
     }
+
+    void testSaveSceneBranch(SDL_Renderer* renderer) {
+        const auto project = fs::path("branch export project");
+        const auto source = project / "levels" / "rooftop.tweny2scene";
+        const auto destination = project / "parts" / "fixtures" / "panel.tweny2scene";
+        fs::create_directories(source.parent_path());
+        fs::create_directories(destination.parent_path());
+        fs::remove(destination);
+        std::ofstream(source) << "TWENY2_SCENE 1\n"
+            << "node -1 \"Rooftop\" 31 44 14 0.75 1\n"
+            << "node 0 \"Panel\" 9 10 70 -2 0\n"
+            << "node -1 \"Unrelated\" 0 0 0 1 1\n"
+            << "sprite 1 \"Back\" 6 8 0 1 1 \"../../scene-sprite.bmp\" 0 0 0 0 4 4\n"
+            << "node 2 \"Other child\" 0 0 0 1 1\n"
+            << "sprite 1 \"Front\" 6 8 0 1 1 \"../../scene-sprite.bmp\" 0 0 4 0 4 4\n"
+            << "node 3 \"Hinge\" 3 2 45 2 0\n"
+            << "node 0 \"Sibling\" 0 0 0 1 1\n";
+
+        Tweny2SceneEditor::SceneDocument document;
+        std::string error;
+        require(document.open(source, error), "Expected the original scene to open");
+        require(!document.saveSelectedBranch(destination, error) && !fs::exists(destination),
+                "Saving the branch without a selection must create no scene");
+        const auto original = readText(source);
+        document.select(6);
+        auto hinge = document.asset().nodes[6];
+        hinge.transform.scale = 3;
+        require(document.editSelected(hinge, error), "Expected the first unsaved edit");
+        hinge.transform.position.x = 30;
+        require(document.editSelected(hinge, error) && document.undo(), "Expected an available redo before exporting");
+        document.select(1);
+
+        require(document.saveSelectedBranch(destination, error), "Expected to save the selected branch as a new scene");
+        const auto exported = readText(destination);
+        require(exported.find("\"../../../scene-sprite.bmp\"") != std::string::npos,
+                "An exported sprite must refer to the texture relative to the branch scene");
+        require(!document.saveSelectedBranch(destination, error) && readText(destination) == exported &&
+                !document.saveSelectedBranch(source, error) && readText(source) == original,
+                "Branch export must protect both the current scene and an existing destination");
+        require(document.path() == fs::canonical(source) && document.selected() == 1 && document.dirty() &&
+                document.canUndo() && document.canRedo() && document.asset().nodes.size() == 8 &&
+                at(document.asset().nodes[1].transform.position, 9, 10),
+                "Saving a branch must preserve the editing document and its history");
+        require(document.redo() && at(document.asset().nodes[6].transform.position, 30, 2),
+                "The prior redo must still apply after export");
+
+        Tweny2SceneEditor::SceneDocument branch;
+        require(branch.open(destination, error) && branch.asset().nodes.size() == 4,
+                "The new scene must contain only the selected branch");
+        const auto& root = branch.asset().nodes.front();
+        require(root.name == "Panel" && root.parent == -1 && !root.visible && at(root.transform.position, 0, 0) &&
+                root.transform.rotation == 0 && root.transform.scale == 1,
+                "The exported root must be placed at the origin with an identity transform and its local visibility intact");
+        const auto back = nodeIndex(branch, "Back", 0);
+        const auto front = nodeIndex(branch, "Front", 0);
+        const auto& exportedHinge = branch.asset().nodes[nodeIndex(branch, "Hinge", static_cast<int>(back))];
+        require(back < front && !exportedHinge.visible && at(exportedHinge.transform.position, 3, 2) &&
+                exportedHinge.transform.rotation == 45 && exportedHinge.transform.scale == 3,
+                "Export must preserve sibling order, child transforms, and unsaved edits from the current revision");
+
+        Tweny2::Scene2DAsset host;
+        auto& link = host.nodes.emplace_back();
+        link.name = "Linked panel";
+        link.scenePath = destination;
+        link.transform.position = {14, 12};
+        Tweny2::AssetManager assets;
+        auto scene = host.instantiate(assets, renderer, error);
+        auto* instance = scene ? dynamic_cast<Tweny2::SceneInstance2D*>(scene->root().findChild("Linked panel")) : nullptr;
+        auto* panel = instance && instance->content() ? instance->content()->findChild("Panel") : nullptr;
+        require(panel != nullptr, "The exported branch must load as a scene instance");
+        panel->setVisible(true);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        scene->render();
+        require(pixelAt(renderer, 22, 22) == std::array<Uint8, 4>{0, 255, 0, 255},
+                "The linked branch must resolve its texture and draw the original front sprite last");
+        scene.reset();
+        assets.clear();
+    }
 }
 
 int main() {
@@ -590,6 +669,7 @@ int main() {
         testAnimatedScene(renderer.get());
         testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
+        testSaveSceneBranch(renderer.get());
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;

@@ -314,6 +314,35 @@ namespace {
             }
         }
 
+        void openSaveBranch() {
+            if (!m_document.selected()) {
+                m_status = "Select a node in the hierarchy to save a branch.";
+                return;
+            }
+            FileDialogFields fields;
+            fields.mapPath = (m_document.path().parent_path() / "branch.tweny2scene").u8string();
+            m_dialog.open(FileDialogMode::SaveSceneBranch, fields);
+        }
+
+        void saveBranch(fs::path path) {
+            const auto filename = path.filename();
+            if (filename.empty() || filename == "." || filename == "..") {
+                m_dialog.setError("Enter a filename for the branch scene.");
+                return;
+            }
+            if (!path.has_extension()) {
+                path += ".tweny2scene";
+            }
+            const auto destination = m_document.path().parent_path() / path;
+            std::string error;
+            if (m_document.saveSelectedBranch(destination, error)) {
+                m_status = "Branch saved as " + destination.filename().u8string() + ".";
+                m_dialog.close();
+            } else {
+                m_dialog.setError(std::move(error));
+            }
+        }
+
         const Tweny2::Scene2DNodeData* selection() const {
             const auto index = m_document.selected();
             return index ? &m_document.asset().nodes[*index] : nullptr;
@@ -495,6 +524,7 @@ namespace {
                     }
                     break;
                 case FileDialogMode::SaveSceneAs: saveAs(fs::u8path(fields.mapPath)); break;
+                case FileDialogMode::SaveSceneBranch: saveBranch(fs::u8path(fields.mapPath)); break;
                 case FileDialogMode::SceneTransform: submitTransform(fields); break;
                 case FileDialogMode::SceneSprite: submitSprite(fields); break;
                 case FileDialogMode::SceneLink: submitSceneLink(fs::u8path(fields.mapPath)); break;
@@ -605,6 +635,7 @@ namespace {
                 case SceneAction::Open: m_dialog.open(FileDialogMode::OpenScene); break;
                 case SceneAction::Save: saveScene(); break;
                 case SceneAction::SaveAs: openSaveAs(); break;
+                case SceneAction::SaveBranch: openSaveBranch(); break;
                 case SceneAction::Undo: if (m_document.undo()) { refresh("Undid last edit."); } break;
                 case SceneAction::Redo: if (m_document.redo()) { refresh("Redid last edit."); } break;
                 case SceneAction::AddNode: {
@@ -774,6 +805,7 @@ namespace {
                     case SDLK_n: action(SceneAction::New); break;
                     case SDLK_o: action(SceneAction::Open); break;
                     case SDLK_s: action(shift ? SceneAction::SaveAs : SceneAction::Save); break;
+                    case SDLK_e: action(SceneAction::SaveBranch); break;
                     case SDLK_m: action(SceneAction::AddTilemap); break;
                     case SDLK_i: action(SceneAction::AddScene); break;
                     case SDLK_z: action(shift ? SceneAction::Redo : SceneAction::Undo); break;

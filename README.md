@@ -69,6 +69,8 @@ Select a visible tilemap and choose **Play** or press **F5** to test movement th
 
 Choose **+ Scene** or press **Ctrl+I** to place a linked `.tweny2scene` under the selected parent. Transform and arrange each instance in the host scene. Use **Edit Scene** in the inspector to change its source path. To change the shared contents, open the source scene, edit and save it, then press **R** in the host editor to refresh the instances while keeping your host edits. Keep the source files with the project when you move it.
 
+Select a node and choose **Save Branch** or press **Ctrl+E** to save that node and its children as a new `.tweny2scene`. The saved branch includes unsaved edits, uses the selected node as its origin, and keeps its children's local transforms and draw order. The editor stays on the host scene, and you can use **+ Scene** to place the saved branch. Enter a new filename. A relative destination starts at the host scene's directory, or the working directory for a new scene.
+
 Press **Ctrl+S** to save, **Ctrl+Shift+S** to save a copy, **Ctrl+Z** to undo, and **Ctrl+Y** to redo. Use **Delete** or **-** in the hierarchy to remove the selected node and its descendants. The saved scene can be opened in the preview or instantiated by your game's code.
 
 ## Save and preview a 2D scene

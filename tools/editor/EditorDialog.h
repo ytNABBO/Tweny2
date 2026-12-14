@@ -7,7 +7,8 @@
 
 namespace Tweny2Editor {
     enum class FileDialogMode {
-        New, Open, SaveAs, RenameMarker, OpenScene, SaveSceneAs, SceneTransform, SceneSprite, SceneTilemap, SceneLink
+        New, Open, SaveAs, RenameMarker, OpenScene, SaveSceneAs, SaveSceneBranch,
+        SceneTransform, SceneSprite, SceneTilemap, SceneLink
     };
 
     struct FileDialogFields {

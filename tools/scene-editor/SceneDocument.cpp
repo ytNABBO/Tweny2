@@ -233,6 +233,35 @@ namespace Tweny2SceneEditor {
         return true;
     }
 
+    bool SceneDocument::saveSelectedBranch(const fs::path& path, std::string& error) const {
+        const auto index = selected();
+        if (!index) {
+            error = "Select a node in the hierarchy to save its branch.";
+            return false;
+        }
+
+        const auto& nodes = asset().nodes;
+        Tweny2::Scene2DAsset branch;
+        auto& root = branch.nodes.emplace_back(nodes[*index]);
+        root.parent = -1;
+        root.transform = {};
+
+        // Parents precede their children, even when branches are interleaved.
+        const auto outsideBranch = nodes.size();
+        std::vector<std::size_t> remap(nodes.size(), outsideBranch);
+        remap[*index] = 0;
+        for (auto i = *index + 1; i < nodes.size(); ++i) {
+            const auto& node = nodes[i];
+            if (node.parent < 0 || remap[node.parent] == outsideBranch) {
+                continue;
+            }
+            remap[i] = branch.nodes.size();
+            branch.nodes.push_back(node);
+            branch.nodes.back().parent = static_cast<int>(remap[node.parent]);
+        }
+        return branch.save(path, error, Tweny2::AssetSaveMode::CreateNew);
+    }
+
     bool SceneDocument::addNode(Tweny2::Scene2DNodeData node, std::string& error) {
         if (selected() && *selected() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             error = "The selected parent is outside the scene format's index range.";

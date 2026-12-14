@@ -71,6 +71,7 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::Play), playing ? "STOP" : "PLAY",
                        playing || (enabled && mapSelected), playing);
             drawButton(renderer, button(layout, SceneAction::AddScene), "+ SCENE", enabled);
+            drawButton(renderer, button(layout, SceneAction::SaveBranch), "SAVE BRANCH", enabled && selected.has_value());
         }
 
         void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
@@ -289,7 +290,8 @@ namespace Tweny2SceneEditor {
         placeToolbar(SceneAction::Redo, 66);
         placeToolbar(SceneAction::AddTilemap, 72, 16);
         placeToolbar(SceneAction::Play, 78);
-        placeToolbar(SceneAction::AddScene, 96);
+        placeToolbar(SceneAction::AddScene, 96, 4);
+        placeToolbar(SceneAction::SaveBranch, 138);
 
         const int actionsY = WORKSPACE_Y + 34;
         layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};
