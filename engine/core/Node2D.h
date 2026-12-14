@@ -2,6 +2,7 @@
 
 #include <SDL2/SDL.h>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -40,6 +41,9 @@ namespace Tweny2 {
         const Transform2D& localTransform() const { return m_transform; }
         Transform2D worldTransform() const;
 
+        // Axis-aligned world bounds of the visible drawables in this branch.
+        std::optional<SDL_FRect> worldBounds() const;
+
         Node2D* parent() { return m_parent; }
         const Node2D* parent() const { return m_parent; }
 
@@ -65,6 +69,7 @@ namespace Tweny2 {
     protected:
         virtual void onUpdate(float) {}
         virtual void onDraw(SDL_Renderer*, const Transform2D&) const {}
+        virtual std::optional<SDL_FRect> localBounds() const { return std::nullopt; }
 
     private:
         friend class Scene2D;
@@ -72,9 +77,11 @@ namespace Tweny2 {
 
         bool traversalActive() const;
         void updateTree(float deltaTime);
-        void drawTree(SDL_Renderer* renderer, SDL_FPoint viewOffset) const;
+        void drawTree(SDL_Renderer* renderer, SDL_FPoint viewOffset, float viewScale) const;
         void updateSubtree(float deltaTime);
-        void drawSubtree(SDL_Renderer* renderer, const Transform2D& parentTransform) const;
+        void drawSubtree(SDL_Renderer* renderer, const Transform2D& worldTransform,
+                         SDL_FPoint viewOffset, float viewScale) const;
+        void includeBounds(const Transform2D& worldTransform, SDL_FPoint& low, SDL_FPoint& high) const;
 
         Node2D* m_parent = nullptr;
         std::string m_name;

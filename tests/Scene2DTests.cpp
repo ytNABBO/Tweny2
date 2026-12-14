@@ -9,6 +9,7 @@
 #include "graphics/TilemapAsset.h"
 #include "../tools/scene-editor/SceneDocument.h"
 #include "../tools/scene-editor/ScenePlaytest.h"
+#include "../tools/scene-editor/SceneViewport.h"
 
 #include <array>
 #include <cmath>
@@ -161,11 +162,24 @@ namespace {
         require(pixelAt(renderer, 22, 31) == green, "Expected the rotated atlas region at the adjusted pivot");
         require(pixelAt(renderer, 22, 23) == black, "Expected the background outside the rotated sprite");
 
+        const auto bounds = parent.worldBounds();
+        require(bounds && at({bounds->x, bounds->y}, 20, 28) && at({bounds->w, bounds->h}, 8, 8),
+                "Group bounds must include the transformed sprite region and pivot");
+        scene.setViewScale(2.0f);
+        SDL_RenderClear(renderer);
+        scene.render();
+        require(pixelAt(renderer, 44, 62) == green && pixelAt(renderer, 22, 31) == black &&
+                at(sprite.worldTransform().position, 24, 30),
+                "Camera zoom must scale the rendered sprite independently of world transforms");
+        scene.setViewScale(1.0f);
+
         sprite.localTransform().scale = -1;
         SDL_RenderClear(renderer);
         scene.render();
         require(pixelAt(renderer, 22, 23) == green, "Expected negative scale to turn the sprite around its pivot");
         require(pixelAt(renderer, 22, 31) == black, "Expected the previous sprite position to clear");
+        parent.setVisible(false);
+        require(!sprite.worldBounds() && !scene.root().worldBounds(), "Hidden ancestors must suppress drawable bounds");
         texture.destroy();
     }
 
@@ -369,6 +383,9 @@ namespace {
                 "A linked child must be accessible alongside a same-named host child");
         const auto* lamp = linkedProp->content()->findChild("Lamp");
         require(at(lamp->worldTransform().position, 20, 38), "Nested scene content must inherit the host's transform");
+        const auto firstBounds = first->worldBounds();
+        require(firstBounds && at({firstBounds->x, firstBounds->y}, 12, 38) &&
+                at({firstBounds->w, firstBounds->h}, 8, 8), "Framing a linked branch must find its nested visual bounds");
 
         const std::array<Uint8, 4> red{255, 0, 0, 255};
         const std::array<Uint8, 4> green{0, 255, 0, 255};
@@ -645,6 +662,28 @@ namespace {
         scene.reset();
         assets.clear();
     }
+
+    void testSceneViewport() {
+        Tweny2SceneEditor::SceneViewport view;
+        const SDL_Rect canvas{260, 94, 640, 480};
+        const SDL_FPoint point{150, 100};
+        require(at(view.screenPosition(point, canvas), 442, 226), "Expected the original scene view at unit zoom");
+        require(view.zoomAt({442, 226}, 1, canvas) && view.zoom() == 1.25f &&
+                at(view.screenPosition(point, canvas), 442, 226), "Zoom must hold the world point under the cursor in place");
+        view.pan(20, -30);
+        require(at(view.screenPosition(point, canvas), 462, 196), "Panning must follow screen distance at any zoom");
+        require(view.frame({100, 200, 200, 100}, canvas) && at(view.screenPosition({200, 250}, canvas), 580, 334),
+                "Framing must center the world bounds in the camera");
+        const auto topLeft = view.screenPosition({100, 200}, canvas);
+        const auto bottomRight = view.screenPosition({300, 300}, canvas);
+        require(topLeft.x > canvas.x && topLeft.y > canvas.y && bottomRight.x < canvas.x + canvas.w &&
+                bottomRight.y < canvas.y + canvas.h, "Framing should fit the bounds with padding");
+        const auto previousZoom = view.zoom();
+        require(view.center({500, 300}, canvas) && view.zoom() == previousZoom &&
+                at(view.screenPosition({500, 300}, canvas), 580, 334), "Centering an empty node must retain zoom");
+        view.reset();
+        require(view.zoom() == 1.0f && at(view.offset(), -32, -32), "Reset must restore the original pan and zoom");
+    }
 }
 
 int main() {
@@ -670,6 +709,7 @@ int main() {
         testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
         testSaveSceneBranch(renderer.get());
+        testSceneViewport();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;

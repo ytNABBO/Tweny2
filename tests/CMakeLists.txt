@@ -30,6 +30,7 @@ add_executable(Tweny2Scene2DTests
     Scene2DTests.cpp
     ../tools/scene-editor/SceneDocument.cpp
     ../tools/scene-editor/ScenePlaytest.cpp
+    ../tools/scene-editor/SceneViewport.cpp
     ../tools/editor/Playtest.cpp
 )
 target_link_libraries(Tweny2Scene2DTests PRIVATE Tweny2::Engine)

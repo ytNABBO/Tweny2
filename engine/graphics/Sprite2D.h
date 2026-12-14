@@ -33,8 +33,11 @@ namespace Tweny2 {
     protected:
         void onUpdate(float deltaTime) override { m_animation.update(deltaTime); }
         void onDraw(SDL_Renderer* renderer, const Transform2D& screenTransform) const override;
+        std::optional<SDL_FRect> localBounds() const override;
 
     private:
+        std::optional<SDL_Rect> frameSource() const;
+
         Texture* m_texture;
         std::optional<SDL_Rect> m_region;
         SDL_FPoint m_origin{0.0f, 0.0f};

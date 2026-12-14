@@ -31,7 +31,7 @@ Use `../MyGame/build/MyGame.exe` on Windows. The starter shows a player that mov
 
 ## Build a 2D scene in C++
 
-Add nodes to a `Scene2D` root with `addChild<T>()`. Each parent owns its children and passes down its position, clockwise rotation in degrees, and uniform scale. Use `localTransform()` to edit the transform relative to the parent and `worldTransform()` to read the combined transform. `setViewOffset()` moves the viewport without changing world coordinates.
+Add nodes to a `Scene2D` root with `addChild<T>()`. Each parent owns its children and passes down its position, clockwise rotation in degrees, and uniform scale. Use `localTransform()` to edit the transform relative to the parent and `worldTransform()` to read the combined transform. `setViewOffset()` moves the viewport and `setViewScale()` changes its zoom. `worldBounds()` returns the world-space rectangle enclosing a node's visible drawable subtree.
 
 You can add a `Sprite2D` with a texture from `AssetManager`. The sprite uses the full texture unless you select an atlas region with `setRegion()`. `setOrigin()` sets its pivot relative to the image's top-left corner. In your `Game` subclass after initialization, call `setScene()` to activate the tree.
 
@@ -61,7 +61,9 @@ To animate a sprite, enter the first frame's atlas region, the **Frame count**, 
 
 Choose **+ Map** or press **Ctrl+M** to add an existing `.tweny2map` under the selected parent. You can also drop the file into the editor. Relative paths work the same way as they do for sprites. The map's layers draw together from its top-left corner, which is the node's origin. Use **Edit Map** to change the reference. Paint tiles in `Tweny2Editor`, save the map there, then press **R** in the scene editor to reload the referenced assets while keeping your scene edits.
 
-Select a node and drag its teal handle in the canvas to move it. **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree. Middle-drag to pan and press **Home** to reset the view.
+Select a node and drag its teal handle in the canvas to move it. **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree.
+
+Scroll over the canvas to zoom around the pointer and middle-drag to pan. Press **F** to frame the selected branch, or select **Scene root** and press **F** to frame the whole visible scene. The zoom range is 12.5% to 800%. If a selected node has no visible content, **F** centers its origin at the current zoom. Press **Home** to reset pan and zoom.
 
 Use **Up** and **Down** in the **Hierarchy** to change where a branch draws among its siblings. Branches lower in the list draw later, so you can put a map behind a sprite by moving the map up. Choose **Parent** and click another node or **Scene root** to move the selected branch there. The branch keeps its position, rotation, and scale on the canvas and goes after the new parent's existing children. Press **Escape** to cancel parent selection. You can also use **Alt+Up**, **Alt+Down**, and **Alt+P**.
 

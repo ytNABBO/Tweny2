@@ -1,6 +1,7 @@
 #include "SceneDocument.h"
 #include "ScenePlaytest.h"
 #include "SceneView.h"
+#include "SceneViewport.h"
 #include "../editor/EditorDialog.h"
 #include "../editor/EditorView.h"
 #include "assets/AssetManager.h"
@@ -29,8 +30,6 @@ namespace {
     using Tweny2Editor::EditorDialog;
     using Tweny2Editor::FileDialogFields;
     using Tweny2Editor::FileDialogMode;
-
-    constexpr SDL_FPoint INITIAL_VIEW{-32.0f, -32.0f};
 
     std::string numberText(float number) {
         std::ostringstream text;
@@ -95,7 +94,7 @@ namespace {
                 return false;
             }
             clearPreview();
-            m_viewOffset = INITIAL_VIEW;
+            m_viewport.reset();
             m_firstRow = 0;
             refresh("Scene opened.");
             return true;
@@ -220,8 +219,7 @@ namespace {
         }
 
         SDL_FPoint screenPosition(const Tweny2::Node2D& node) const {
-            const auto pos = node.worldTransform().position;
-            return {pos.x - m_viewOffset.x + m_layout.canvas.x, pos.y - m_viewOffset.y + m_layout.canvas.y};
+            return m_viewport.screenPosition(node.worldTransform().position, m_layout.canvas);
         }
 
         std::optional<SDL_FPoint> anchor() const {
@@ -234,6 +232,23 @@ namespace {
             return std::nullopt;
         }
 
+        void frameSelection() {
+            finishDrag(false);
+            if (!m_preview) {
+                return;
+            }
+            const auto* selected = previewSelection();
+            const auto& target = selected ? *selected : m_preview->root();
+            const auto bounds = target.worldBounds();
+            if (bounds && m_viewport.frame(*bounds, m_layout.canvas)) {
+                m_status = selected ? "Framed " + selected->name() + "." : "Scene framed.";
+            } else if (selected && m_viewport.center(selected->worldTransform().position, m_layout.canvas)) {
+                m_status = "Centered on " + selected->name() + ".";
+            } else {
+                m_status = "No visible scene content to frame.";
+            }
+        }
+
         void render() const {
             auto* renderer = m_renderer.get();
             SDL_SetRenderDrawColor(renderer, 17, 24, 33, 255);
@@ -242,7 +257,8 @@ namespace {
             SDL_SetRenderDrawColor(renderer, 25, 34, 46, 255);
             SDL_RenderFillRect(renderer, nullptr);
             if (m_preview) {
-                m_preview->setViewOffset(m_playtest ? m_playtest->viewOffset(m_layout.canvas) : m_viewOffset);
+                m_preview->setViewOffset(m_playtest ? m_playtest->viewOffset(m_layout.canvas) : m_viewport.offset());
+                m_preview->setViewScale(m_playtest ? 1.0f : m_viewport.zoom());
                 m_preview->render();
             }
             if (m_playtest) {
@@ -252,7 +268,7 @@ namespace {
             const auto mode = m_playtest ? SceneViewMode::Playing :
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
-                            m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_status);
+                            m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(), m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -628,7 +644,7 @@ namespace {
                     if (canLeave()) {
                         m_document.newScene();
                         clearPreview();
-                        m_viewOffset = INITIAL_VIEW;
+                        m_viewport.reset();
                         refresh("New scene.");
                     }
                     break;
@@ -709,12 +725,12 @@ namespace {
 
         void moveDrag(const SDL_MouseMotionEvent& motion) {
             if (m_panning) {
-                m_viewOffset.x -= motion.xrel;
-                m_viewOffset.y -= motion.yrel;
+                m_viewport.pan(static_cast<float>(motion.xrel), static_cast<float>(motion.yrel));
             } else if (m_drag) {
                 const auto& drag = *m_drag;
-                const auto delta = drag.parentInverse.transformPoint({static_cast<float>(motion.x - drag.start.x),
-                                                                      static_cast<float>(motion.y - drag.start.y)});
+                const auto zoom = m_viewport.zoom();
+                const auto delta = drag.parentInverse.transformPoint({(motion.x - drag.start.x) / zoom,
+                                                                      (motion.y - drag.start.y) / zoom});
                 const SDL_FPoint position{drag.initial.x + delta.x, drag.initial.y + delta.y};
                 if (std::isfinite(position.x) && std::isfinite(position.y)) {
                     drag.node->localTransform().position = position;
@@ -767,16 +783,29 @@ namespace {
             }
         }
 
-        void scrollList(const SDL_MouseWheelEvent& wheel) {
+        void mouseWheel(const SDL_MouseWheelEvent& wheel) {
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+            const SDL_Point pointer{wheel.mouseX, wheel.mouseY};
+#else
             SDL_Point pointer;
             SDL_GetMouseState(&pointer.x, &pointer.y);
+#endif
+            const int direction = wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
             if (SDL_PointInRect(&pointer, &m_layout.hierarchy)) {
-                const int amount = std::clamp(wheel.y, -16, 16) * (wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
+                const int amount = std::clamp(wheel.y, -16, 16) * direction;
                 if (amount > 0) {
                     m_firstRow -= std::min(m_firstRow, static_cast<std::size_t>(amount));
                 } else {
                     m_firstRow += std::min(lastRowOffset() - m_firstRow, static_cast<std::size_t>(-amount));
                 }
+            } else if (!m_drag && !m_panning && !m_choosingParent && SDL_PointInRect(&pointer, &m_layout.canvas)) {
+                float steps = static_cast<float>(wheel.y);
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+                if (wheel.preciseY != 0.0f) {
+                    steps = wheel.preciseY;
+                }
+#endif
+                m_viewport.zoomAt(pointer, steps * direction, m_layout.canvas);
             }
         }
 
@@ -815,7 +844,8 @@ namespace {
             } else if (!shortcut && key.repeat == 0) {
                 switch (code) {
                     case SDLK_DELETE: action(SceneAction::Remove); break;
-                    case SDLK_HOME: finishDrag(false); m_viewOffset = INITIAL_VIEW; break;
+                    case SDLK_HOME: finishDrag(false); m_viewport.reset(); break;
+                    case SDLK_f: frameSelection(); break;
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
                     case SDLK_r: finishDrag(false); reloadAssets(); break;
                     case SDLK_F5: action(SceneAction::Play); break;
@@ -870,7 +900,7 @@ namespace {
                         if (event.button.button == SDL_BUTTON_MIDDLE) { m_panning = false; }
                         break;
                     case SDL_MOUSEMOTION: moveDrag(event.motion); break;
-                    case SDL_MOUSEWHEEL: scrollList(event.wheel); break;
+                    case SDL_MOUSEWHEEL: mouseWheel(event.wheel); break;
                     case SDL_DROPFILE:
                         finishDrag(false);
                         if (dropped && !m_choosingParent) {
@@ -908,7 +938,7 @@ namespace {
         std::optional<Drag> m_drag;
         std::optional<ScenePlaytest> m_playtest;
         Uint64 m_previousFrameTick = 0;
-        SDL_FPoint m_viewOffset = INITIAL_VIEW;
+        SceneViewport m_viewport;
         std::string m_status;
         bool m_addingAsset = false;
         bool m_choosingParent = false;

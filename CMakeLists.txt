@@ -96,6 +96,7 @@ if(TWENY2_BUILD_EDITOR)
         tools/scene-editor/SceneDocument.cpp
         tools/scene-editor/ScenePlaytest.cpp
         tools/scene-editor/SceneView.cpp
+        tools/scene-editor/SceneViewport.cpp
         tools/editor/EditorDialog.cpp
         tools/editor/EditorView.cpp
         tools/editor/Playtest.cpp

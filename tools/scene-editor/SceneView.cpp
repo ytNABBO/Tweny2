@@ -248,15 +248,23 @@ namespace Tweny2SceneEditor {
         }
 
         void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status,
-                        bool playing, bool animationsPaused) {
+                        bool playing, bool animationsPaused, float zoom) {
             const int y = layout.height - FOOTER_HEIGHT + 10;
             fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
             fill(renderer, {0, y, layout.width, 1}, BORDER);
             drawText(renderer, status, MARGIN, y + 7, 2, TEXT, layout.width - 2 * MARGIN);
-            const auto hint = playing ? "WASD or arrows to move   Esc or F5 to stop" : animationsPaused ?
-                "Drag handle   Middle drag pan   Ctrl+S save   F5 play   Space resume" :
-                "Drag handle   Middle drag pan   Ctrl+S save   F5 play   Space pause";
-            drawText(renderer, hint, MARGIN, y + 28, 2, MUTED, layout.width - 2 * MARGIN);
+            if (playing) {
+                drawText(renderer, "WASD or arrows to move   Esc or F5 to stop", MARGIN, y + 28, 2,
+                         MUTED, layout.width - 2 * MARGIN);
+                return;
+            }
+            const auto zoomLabel = std::to_string(std::lround(zoom * 100.0f)) + "%";
+            const int labelWidth = Tweny2Editor::Ui::textWidth(zoomLabel, 2);
+            const int labelX = layout.width - MARGIN - labelWidth;
+            const auto hint = animationsPaused ? "Wheel zoom   Middle drag pan   F frame   Home reset   Space resume" :
+                                                 "Wheel zoom   Middle drag pan   F frame   Home reset   Space pause";
+            drawText(renderer, hint, MARGIN, y + 28, 2, MUTED, labelX - 2 * MARGIN);
+            drawText(renderer, zoomLabel, labelX, y + 28, 2, TEXT, labelWidth);
         }
     }
 
@@ -360,7 +368,7 @@ namespace Tweny2SceneEditor {
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
-                         std::string_view status) {
+                         float zoom, std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
         drawToolbar(renderer, layout, document, mode);
         drawHierarchy(renderer, layout, document, rows, firstRow, mode);
@@ -369,6 +377,6 @@ namespace Tweny2SceneEditor {
         if (anchor) {
             drawCanvasHandle(renderer, layout.canvas, *anchor);
         }
-        drawFooter(renderer, layout, status, playing, animationsPaused);
+        drawFooter(renderer, layout, status, playing, animationsPaused, zoom);
     }
 }

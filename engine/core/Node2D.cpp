@@ -1,13 +1,19 @@
 #include "Node2D.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 
 namespace Tweny2 {
     namespace {
         Transform2D compose(const Transform2D& parent, const Transform2D& local) {
             return {parent.transformPoint(local.position), parent.rotation + local.rotation,
                     parent.scale * local.scale};
+        }
+
+        bool finitePoint(SDL_FPoint point) {
+            return std::isfinite(point.x) && std::isfinite(point.y);
         }
 
         class TraversalGuard {
@@ -52,6 +58,25 @@ namespace Tweny2 {
         return m_parent ? compose(m_parent->worldTransform(), m_transform) : m_transform;
     }
 
+    std::optional<SDL_FRect> Node2D::worldBounds() const {
+        for (auto* ancestor = m_parent; ancestor; ancestor = ancestor->parent()) {
+            if (!ancestor->m_visible) {
+                return std::nullopt;
+            }
+        }
+
+        const auto infinity = std::numeric_limits<float>::infinity();
+        SDL_FPoint low{infinity, infinity};
+        SDL_FPoint high{-infinity, -infinity};
+        includeBounds(worldTransform(), low, high);
+        const float width = high.x - low.x;
+        const float height = high.y - low.y;
+        if (width > 0.0f && height > 0.0f && std::isfinite(width) && std::isfinite(height)) {
+            return SDL_FRect{low.x, low.y, width, height};
+        }
+        return std::nullopt;
+    }
+
     bool Node2D::removeChild(Node2D& child) {
         if (child.m_parent != this || traversalActive()) {
             return false;
@@ -82,14 +107,12 @@ namespace Tweny2 {
         updateSubtree(deltaTime);
     }
 
-    void Node2D::drawTree(SDL_Renderer* renderer, SDL_FPoint viewOffset) const {
+    void Node2D::drawTree(SDL_Renderer* renderer, SDL_FPoint viewOffset, float viewScale) const {
         if (!renderer || traversalActive()) {
             return;
         }
         const TraversalGuard guard(m_traversing);
-        Transform2D screenTransform;
-        screenTransform.position = {-viewOffset.x, -viewOffset.y};
-        drawSubtree(renderer, screenTransform);
+        drawSubtree(renderer, m_transform, viewOffset, viewScale);
     }
 
     void Node2D::updateSubtree(float deltaTime) {
@@ -99,14 +122,47 @@ namespace Tweny2 {
         }
     }
 
-    void Node2D::drawSubtree(SDL_Renderer* renderer, const Transform2D& parentTransform) const {
+    void Node2D::drawSubtree(SDL_Renderer* renderer, const Transform2D& worldTransform,
+                             SDL_FPoint viewOffset, float viewScale) const {
         if (!m_visible) {
             return;
         }
-        const auto screenTransform = compose(parentTransform, m_transform);
+        const Transform2D screenTransform{{(worldTransform.position.x - viewOffset.x) * viewScale,
+                                            (worldTransform.position.y - viewOffset.y) * viewScale},
+                                           worldTransform.rotation, worldTransform.scale * viewScale};
         onDraw(renderer, screenTransform);
         for (const auto& child : m_children) {
-            child->drawSubtree(renderer, screenTransform);
+            child->drawSubtree(renderer, compose(worldTransform, child->m_transform), viewOffset, viewScale);
+        }
+    }
+
+    void Node2D::includeBounds(const Transform2D& worldTransform, SDL_FPoint& low, SDL_FPoint& high) const {
+        if (!m_visible || !finitePoint(worldTransform.position) || !std::isfinite(worldTransform.rotation) ||
+            !std::isfinite(worldTransform.scale) || worldTransform.scale == 0.0f) {
+            return;
+        }
+
+        if (const auto bounds = localBounds(); bounds && bounds->w > 0.0f && bounds->h > 0.0f) {
+            const float right = bounds->x + bounds->w;
+            const float bottom = bounds->y + bounds->h;
+            const std::array<SDL_FPoint, 4> corners{
+                worldTransform.transformPoint({bounds->x, bounds->y}),
+                worldTransform.transformPoint({right, bounds->y}),
+                worldTransform.transformPoint({bounds->x, bottom}),
+                worldTransform.transformPoint({right, bottom})
+            };
+            if (std::all_of(corners.begin(), corners.end(), finitePoint)) {
+                for (const auto corner : corners) {
+                    low.x = std::min(low.x, corner.x);
+                    low.y = std::min(low.y, corner.y);
+                    high.x = std::max(high.x, corner.x);
+                    high.y = std::max(high.y, corner.y);
+                }
+            }
+        }
+
+        for (const auto& child : m_children) {
+            child->includeBounds(compose(worldTransform, child->m_transform), low, high);
         }
     }
 }

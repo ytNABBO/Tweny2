@@ -14,4 +14,13 @@ namespace Tweny2 {
     void Tilemap2D::onDraw(SDL_Renderer* renderer, const Transform2D& transform) const {
         m_tilemap.drawTransformed(renderer, transform);
     }
+
+    std::optional<SDL_FRect> Tilemap2D::localBounds() const {
+        const int width = m_tilemap.getWidthPixels();
+        const int height = m_tilemap.getHeightPixels();
+        if (width <= 0 || height <= 0) {
+            return std::nullopt;
+        }
+        return SDL_FRect{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)};
+    }
 }

@@ -45,5 +45,5 @@ namespace Tweny2SceneEditor {
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
-                         std::string_view status);
+                         float zoom, std::string_view status);
 }
