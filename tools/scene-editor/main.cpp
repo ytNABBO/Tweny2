@@ -11,6 +11,7 @@
 #include "graphics/TilemapAsset.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iomanip>
@@ -122,6 +123,7 @@ namespace {
             Tweny2::Node2D* node;
             SDL_Point start;
             SDL_FPoint initial;
+            SDL_FPoint worldOrigin;
             Tweny2::Transform2D parentInverse;
         };
 
@@ -283,6 +285,11 @@ namespace {
             SDL_RenderSetViewport(renderer, &m_layout.canvas);
             SDL_SetRenderDrawColor(renderer, 25, 34, 46, 255);
             SDL_RenderFillRect(renderer, nullptr);
+            if (m_grid.visible && !m_playtest) {
+                if (const auto grid = m_viewport.gridLines(m_grid.spacing)) {
+                    drawSceneGrid(renderer, {m_layout.canvas.w, m_layout.canvas.h}, *grid);
+                }
+            }
             if (m_preview) {
                 m_preview->setViewOffset(m_playtest ? m_playtest->viewOffset(m_layout.canvas) : m_viewport.offset());
                 m_preview->setViewScale(m_playtest ? 1.0f : m_viewport.zoom());
@@ -295,7 +302,8 @@ namespace {
             const auto mode = m_playtest ? SceneViewMode::Playing :
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
-                            m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(), m_status);
+                            m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(),
+                            m_grid, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -679,6 +687,14 @@ namespace {
                 case SceneAction::Save: saveScene(); break;
                 case SceneAction::SaveAs: openSaveAs(); break;
                 case SceneAction::SaveBranch: openSaveBranch(); break;
+                case SceneAction::ToggleGrid: m_grid.visible = !m_grid.visible; break;
+                case SceneAction::ToggleSnap: m_grid.snapping = !m_grid.snapping; break;
+                case SceneAction::GridSpacing: {
+                    constexpr std::array spacings{8, 16, 24, 32, 48, 64};
+                    const auto next = std::upper_bound(spacings.begin(), spacings.end(), m_grid.spacing);
+                    m_grid.spacing = next == spacings.end() ? spacings.front() : *next;
+                    break;
+                }
                 case SceneAction::DuplicateBranch: {
                     std::string error;
                     if (m_document.duplicateSelected(error)) {
@@ -769,7 +785,8 @@ namespace {
                 m_status = "The parent's scale is too small to drag this node.";
                 return;
             }
-            m_drag = Drag{&node, point, node.localTransform().position, {{0, 0}, -parent.rotation, inverseScale}};
+            const auto initial = node.localTransform().position;
+            m_drag = Drag{&node, point, initial, parent.transformPoint(initial), {{0, 0}, -parent.rotation, inverseScale}};
         }
 
         void moveDrag(const SDL_MouseMotionEvent& motion) {
@@ -778,8 +795,16 @@ namespace {
             } else if (m_drag) {
                 const auto& drag = *m_drag;
                 const auto zoom = m_viewport.zoom();
-                const auto delta = drag.parentInverse.transformPoint({(motion.x - drag.start.x) / zoom,
-                                                                      (motion.y - drag.start.y) / zoom});
+                SDL_FPoint worldDelta{static_cast<float>((static_cast<double>(motion.x) - drag.start.x) / zoom),
+                                      static_cast<float>((static_cast<double>(motion.y) - drag.start.y) / zoom)};
+                if (m_grid.snapping) {
+                    const auto snapped = snapGridDelta(drag.worldOrigin, worldDelta, m_grid.spacing);
+                    if (!snapped) {
+                        return;
+                    }
+                    worldDelta = *snapped;
+                }
+                const auto delta = drag.parentInverse.transformPoint(worldDelta);
                 const SDL_FPoint position{drag.initial.x + delta.x, drag.initial.y + delta.y};
                 if (std::isfinite(position.x) && std::isfinite(position.y)) {
                     drag.node->localTransform().position = position;
@@ -897,6 +922,8 @@ namespace {
                     case SDLK_DELETE: action(SceneAction::Remove); break;
                     case SDLK_HOME: finishDrag(false); m_viewport.reset(); break;
                     case SDLK_f: frameSelection(); break;
+                    case SDLK_g: action(SceneAction::ToggleGrid); break;
+                    case SDLK_s: action(SceneAction::ToggleSnap); break;
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
                     case SDLK_r: finishDrag(false); reloadAssets(); break;
                     case SDLK_F5: action(SceneAction::Play); break;
@@ -990,6 +1017,7 @@ namespace {
         std::optional<ScenePlaytest> m_playtest;
         Uint64 m_previousFrameTick = 0;
         SceneViewport m_viewport;
+        SceneGridSettings m_grid;
         std::string m_status;
         bool m_addingAsset = false;
         bool m_choosingParent = false;

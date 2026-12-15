@@ -1,5 +1,6 @@
 #include "SceneView.h"
 #include "SceneDocument.h"
+#include "SceneViewport.h"
 #include "../editor/EditorView.h"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ namespace Tweny2SceneEditor {
         constexpr SDL_Color TILEMAP{165, 190, 255, 255};
         constexpr SDL_Color LINKED_SCENE{218, 172, 247, 255};
         constexpr SDL_Color WORKSPACE{13, 20, 29, 255};
+        constexpr SDL_Color GRID{36, 48, 63, 255};
 
         using Tweny2Editor::Ui::drawButton;
         using Tweny2Editor::Ui::drawText;
@@ -250,16 +252,24 @@ namespace Tweny2SceneEditor {
         }
 
         void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status,
-                        bool playing, bool animationsPaused, float zoom) {
+                        SceneViewMode mode, bool animationsPaused, float zoom, const SceneGridSettings& grid) {
             const int y = layout.height - FOOTER_HEIGHT + 10;
             fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
             fill(renderer, {0, y, layout.width, 1}, BORDER);
-            drawText(renderer, status, MARGIN, y + 7, 2, TEXT, layout.width - 2 * MARGIN);
+            const bool playing = mode == SceneViewMode::Playing;
+            const auto& gridButton = button(layout, SceneAction::ToggleGrid);
+            const int statusRight = playing ? layout.width : gridButton.x;
+            drawText(renderer, status, MARGIN, y + 7, 2, TEXT, statusRight - 2 * MARGIN);
             if (playing) {
                 drawText(renderer, "WASD or arrows to move   Esc or F5 to stop", MARGIN, y + 28, 2,
                          MUTED, layout.width - 2 * MARGIN);
                 return;
             }
+            const bool enabled = mode == SceneViewMode::Editing;
+            drawButton(renderer, gridButton, "GRID", enabled, grid.visible);
+            drawButton(renderer, button(layout, SceneAction::GridSpacing), std::to_string(grid.spacing) + " PX", enabled);
+            drawButton(renderer, button(layout, SceneAction::ToggleSnap), "SNAP", enabled, grid.snapping);
+
             const auto zoomLabel = std::to_string(std::lround(zoom * 100.0f)) + "%";
             const int labelWidth = Tweny2Editor::Ui::textWidth(zoomLabel, 2);
             const int labelX = layout.width - MARGIN - labelWidth;
@@ -324,6 +334,13 @@ namespace Tweny2SceneEditor {
         layout.buttons[buttonIndex(SceneAction::ToggleVisible)] = {inspectorX + inspectorWidth - 80,
                                                                   WORKSPACE_Y + 227, 80, 30};
         layout.buttons[buttonIndex(SceneAction::EditAsset)] = {inspectorX, WORKSPACE_Y + 286, inspectorWidth, 30};
+
+        const int gridControlsY = height - FOOTER_HEIGHT + 12;
+        const int snapX = width - MARGIN - 64;
+        const int spacingX = snapX - 6 - 72;
+        layout.buttons[buttonIndex(SceneAction::ToggleGrid)] = {spacingX - 6 - 64, gridControlsY, 64, 22};
+        layout.buttons[buttonIndex(SceneAction::GridSpacing)] = {spacingX, gridControlsY, 72, 22};
+        layout.buttons[buttonIndex(SceneAction::ToggleSnap)] = {snapX, gridControlsY, 64, 22};
         return layout;
     }
 
@@ -370,10 +387,25 @@ namespace Tweny2SceneEditor {
         return rows;
     }
 
+    void drawSceneGrid(SDL_Renderer* renderer, SDL_Point canvasSize, const SceneGridLines& grid) {
+        if (canvasSize.x <= 0 || canvasSize.y <= 0) {
+            return;
+        }
+        SDL_SetRenderDrawColor(renderer, GRID.r, GRID.g, GRID.b, GRID.a);
+        for (double line = grid.firstX; line < canvasSize.x; line += grid.step) {
+            const int x = static_cast<int>(std::lround(line));
+            SDL_RenderDrawLine(renderer, x, 0, x, canvasSize.y - 1);
+        }
+        for (double line = grid.firstY; line < canvasSize.y; line += grid.step) {
+            const int y = static_cast<int>(std::lround(line));
+            SDL_RenderDrawLine(renderer, 0, y, canvasSize.x - 1, y);
+        }
+    }
+
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
-                         float zoom, std::string_view status) {
+                         float zoom, const SceneGridSettings& grid, std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
         drawToolbar(renderer, layout, document, mode);
         drawHierarchy(renderer, layout, document, rows, firstRow, mode);
@@ -382,6 +414,6 @@ namespace Tweny2SceneEditor {
         if (anchor) {
             drawCanvasHandle(renderer, layout.canvas, *anchor);
         }
-        drawFooter(renderer, layout, status, playing, animationsPaused, zoom);
+        drawFooter(renderer, layout, status, mode, animationsPaused, zoom, grid);
     }
 }

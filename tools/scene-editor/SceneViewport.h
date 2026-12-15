@@ -4,6 +4,15 @@
 #include <optional>
 
 namespace Tweny2SceneEditor {
+    struct SceneGridLines {
+        double firstX;
+        double firstY;
+        double step;
+    };
+
+    // Snap the moved origin and return the displacement in world coordinates.
+    std::optional<SDL_FPoint> snapGridDelta(SDL_FPoint origin, SDL_FPoint worldDelta, int spacing);
+
     class SceneViewport {
     public:
         void reset();
@@ -12,6 +21,8 @@ namespace Tweny2SceneEditor {
 
         SDL_FPoint screenPosition(SDL_FPoint world, SDL_Rect canvas) const;
         std::optional<SDL_FPoint> worldPosition(SDL_Point screen, SDL_Rect canvas) const;
+        // The first visible grid lines and their spacing in viewport pixels.
+        std::optional<SceneGridLines> gridLines(int spacing) const;
         bool zoomAt(SDL_Point pointer, float wheelSteps, SDL_Rect canvas);
         void pan(float screenX, float screenY);
         bool frame(SDL_FRect worldBounds, SDL_Rect canvas);

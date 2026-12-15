@@ -10,6 +10,7 @@ namespace Tweny2SceneEditor {
         constexpr double MAX_ZOOM = 8.0;
         constexpr double ZOOM_PER_STEP = 1.25;
         constexpr double FRAME_PADDING = 36.0;
+        constexpr double MIN_GRID_LINE_SPACING = 8.0;
 
         bool visibleCanvas(SDL_Rect canvas) {
             return canvas.w > 0 && canvas.h > 0;
@@ -27,6 +28,24 @@ namespace Tweny2SceneEditor {
         double framedExtent(int pixels) {
             return pixels - 2 * std::min(FRAME_PADDING, pixels * 0.25);
         }
+    }
+
+    std::optional<SDL_FPoint> snapGridDelta(SDL_FPoint origin, SDL_FPoint worldDelta, int spacing) {
+        if (spacing <= 0 || !std::isfinite(origin.x) || !std::isfinite(origin.y)) {
+            return std::nullopt;
+        }
+        if (worldDelta.x == 0.0f && worldDelta.y == 0.0f) {
+            return worldDelta;
+        }
+
+        const auto snap = [spacing](double start, double delta) {
+            return std::round((start + delta) / spacing) * spacing - start;
+        };
+        SDL_FPoint snapped;
+        if (storePoint(snap(origin.x, worldDelta.x), snap(origin.y, worldDelta.y), snapped)) {
+            return snapped;
+        }
+        return std::nullopt;
     }
 
     void SceneViewport::reset() {
@@ -51,6 +70,23 @@ namespace Tweny2SceneEditor {
             return world;
         }
         return std::nullopt;
+    }
+
+    std::optional<SceneGridLines> SceneViewport::gridLines(int spacing) const {
+        if (spacing <= 0) {
+            return std::nullopt;
+        }
+        double worldStep = spacing;
+        while (worldStep * m_zoom < MIN_GRID_LINE_SPACING) {
+            worldStep *= 2.0;
+        }
+
+        // Measure from the viewport offset to the next grid line on each axis.
+        const auto firstLine = [worldStep, this](double offset) {
+            const double remainder = std::fmod(-offset, worldStep);
+            return (remainder < 0.0 ? remainder + worldStep : remainder) * m_zoom;
+        };
+        return SceneGridLines{firstLine(m_offset.x), firstLine(m_offset.y), worldStep * m_zoom};
     }
 
     bool SceneViewport::zoomAt(SDL_Point pointer, float wheelSteps, SDL_Rect canvas) {

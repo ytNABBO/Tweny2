@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -779,6 +780,37 @@ namespace {
         view.reset();
         require(view.zoom() == 1.0f && at(view.offset(), -32, -32), "Reset must restore the original pan and zoom");
     }
+
+    void testSceneGrid() {
+        Tweny2SceneEditor::SceneViewport view;
+        const SDL_Rect canvas{260, 94, 640, 480};
+        const SDL_Point topLeft{canvas.x, canvas.y};
+
+        auto lines = view.gridLines(24);
+        require(lines && lines->firstX == 8.0 && lines->firstY == 8.0 && lines->step == 24.0,
+                "The grid must align to world multiples at a negative viewport offset");
+        view.pan(0, -37);
+        require(view.zoomAt(topLeft, 1, canvas), "Expected to zoom around the viewport offset");
+        lines = view.gridLines(24);
+        require(lines && lines->firstX == 10.0 && lines->firstY == 23.75 && lines->step == 30.0,
+                "The grid phase and spacing must follow pan and zoom");
+        require(view.zoomAt(topLeft, -32, canvas), "Expected to reach minimum zoom");
+        lines = view.gridLines(16);
+        require(lines && lines->firstX == 4.0 && lines->firstY == 7.375 && lines->step == 8.0,
+                "At minimum zoom, visible grid lines must stay aligned and at least eight pixels apart");
+        require(!view.gridLines(0), "Expected the grid to reject nonpositive spacing");
+
+        using Tweny2SceneEditor::snapGridDelta;
+        const auto snapped = snapGridDelta({13.25f, -9.5f}, {5.5f, -4.0f}, 16);
+        require(snapped && at(*snapped, 2.75f, -6.5f), "Snapping must align the moved world origin on both axes");
+        const auto ties = snapGridDelta({12, -12}, {12, -12}, 16);
+        require(ties && at(*ties, 20, -20), "Snapping halfway points must round away from the world origin");
+        const auto still = snapGridDelta({13.25f, -9.5f}, {}, 16);
+        require(still && at(*still, 0, 0), "An off-grid node must stay in place when the pointer has not moved");
+        require(!snapGridDelta({2, 4}, {1, 1}, -1) &&
+                !snapGridDelta({2, 4}, {std::numeric_limits<float>::infinity(), 1}, 16),
+                "Snapping must reject invalid spacing and displacements");
+    }
 }
 
 int main() {
@@ -806,6 +838,7 @@ int main() {
         testDuplicateSceneBranch();
         testSaveSceneBranch(renderer.get());
         testSceneViewport();
+        testSceneGrid();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;

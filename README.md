@@ -67,6 +67,8 @@ Click a sprite, a painted tile, or a linked scene's artwork in the canvas to sel
 
 Scroll over the canvas to zoom around the pointer and middle-drag to pan. Press **F** to frame the selected branch, or select **Scene root** and press **F** to frame the whole visible scene. The zoom range is 12.5% to 800%. If a selected node has no visible content, **F** centers its origin at the current zoom. Press **Home** to reset pan and zoom.
 
+Choose **Grid** or press **G** to show the world grid. The spacing button cycles through 8, 16, 24, 32, 48, and 64 pixels, starting at 16. Choose **Snap** or press **S** to align a node's origin to the nearest grid intersection as you drag. Snap works with the grid hidden, and zooming out shows fewer lines at the same world alignment.
+
 Use **Up** and **Down** in the **Hierarchy** to change where a branch draws among its siblings. Branches lower in the list draw later, so you can put a map behind a sprite by moving the map up. Choose **Parent** and click another node or **Scene root** to move the selected branch there. The branch keeps its position, rotation, and scale on the canvas and goes after the new parent's existing children. Press **Escape** to cancel parent selection. You can also use **Alt+Up**, **Alt+Down**, and **Alt+P**.
 
 Choose **Duplicate Branch** in the hierarchy or press **Ctrl+D** to copy the selected node and its descendants. The copy uses the same transforms and asset links, draws immediately after the source branch, and becomes selected. Drag the copy's teal handle to move the whole branch.
