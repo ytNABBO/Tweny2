@@ -86,6 +86,8 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", enabled);
             drawButton(renderer, button(layout, SceneAction::Remove), "-",
                        enabled && document.selected().has_value());
+            drawButton(renderer, button(layout, SceneAction::DuplicateBranch), "DUPLICATE BRANCH",
+                       enabled && document.selected().has_value());
             drawButton(renderer, button(layout, SceneAction::MoveEarlier), "UP",
                        enabled && document.canMoveSelectedSibling(false));
             drawButton(renderer, button(layout, SceneAction::MoveLater), "DOWN",
@@ -282,7 +284,8 @@ namespace Tweny2SceneEditor {
         layout.rootRow = {hierarchyStart, WORKSPACE_Y + 72, HIERARCHY_WIDTH - 2 * INSET, 26};
         const int rowsTop = WORKSPACE_Y + 104;
         const int hierarchyControlsY = WORKSPACE_Y + workspaceHeight - INSET - HIERARCHY_BUTTON_HEIGHT;
-        layout.visibleRows = std::max(0, hierarchyControlsY - 8 - rowsTop) / layout.rowHeight;
+        const int duplicateY = hierarchyControlsY - 6 - HIERARCHY_BUTTON_HEIGHT;
+        layout.visibleRows = std::max(0, duplicateY - 8 - rowsTop) / layout.rowHeight;
         layout.rows = {hierarchyStart, rowsTop, layout.rootRow.w, layout.visibleRows * layout.rowHeight};
 
         int x = MARGIN;
@@ -305,6 +308,8 @@ namespace Tweny2SceneEditor {
         layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::AddSprite)] = {hierarchyStart + 84, actionsY, 96, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::Remove)] = {hierarchyStart + 186, actionsY, 22, HIERARCHY_BUTTON_HEIGHT};
+        layout.buttons[buttonIndex(SceneAction::DuplicateBranch)] = {hierarchyStart, duplicateY, layout.rootRow.w,
+                                                                     HIERARCHY_BUTTON_HEIGHT};
 
         layout.buttons[buttonIndex(SceneAction::MoveEarlier)] = {hierarchyStart, hierarchyControlsY, 56,
                                                                  HIERARCHY_BUTTON_HEIGHT};

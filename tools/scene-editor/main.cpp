@@ -679,6 +679,15 @@ namespace {
                 case SceneAction::Save: saveScene(); break;
                 case SceneAction::SaveAs: openSaveAs(); break;
                 case SceneAction::SaveBranch: openSaveBranch(); break;
+                case SceneAction::DuplicateBranch: {
+                    std::string error;
+                    if (m_document.duplicateSelected(error)) {
+                        refresh("Branch duplicated.");
+                    } else {
+                        m_status = std::move(error);
+                    }
+                    break;
+                }
                 case SceneAction::Undo: if (m_document.undo()) { refresh("Undid last edit."); } break;
                 case SceneAction::Redo: if (m_document.redo()) { refresh("Redid last edit."); } break;
                 case SceneAction::AddNode: {
@@ -876,6 +885,7 @@ namespace {
                     case SDLK_o: action(SceneAction::Open); break;
                     case SDLK_s: action(shift ? SceneAction::SaveAs : SceneAction::Save); break;
                     case SDLK_e: action(SceneAction::SaveBranch); break;
+                    case SDLK_d: action(SceneAction::DuplicateBranch); break;
                     case SDLK_m: action(SceneAction::AddTilemap); break;
                     case SDLK_i: action(SceneAction::AddScene); break;
                     case SDLK_z: action(shift ? SceneAction::Redo : SceneAction::Undo); break;

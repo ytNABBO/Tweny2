@@ -29,6 +29,9 @@ namespace Tweny2SceneEditor {
         bool addNode(Tweny2::Scene2DNodeData node, std::string& error);
         bool editSelected(Tweny2::Scene2DNodeData node, std::string& error);
 
+        // Copy the selected branch immediately after it among its siblings and select the copy.
+        bool duplicateSelected(std::string& error);
+
         // Move one place within the current parent. Later siblings draw after earlier ones.
         bool canMoveSelectedSibling(bool later) const;
         bool moveSelectedSibling(bool later);

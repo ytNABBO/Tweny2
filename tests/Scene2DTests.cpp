@@ -605,6 +605,77 @@ namespace {
                 "Reparenting under a rotated and negatively scaled parent must preserve the subtree's world transform");
     }
 
+    void testDuplicateSceneBranch() {
+        const auto project = fs::path("branch duplication project");
+        const auto hostPath = project / "host.tweny2scene";
+        const auto linkedPath = project / "linked lamp.tweny2scene";
+        fs::create_directories(project);
+        std::ofstream(linkedPath) << "TWENY2_SCENE 1\nnode -1 \"Linked light\" 4 5 0 1 1\n";
+        std::ofstream(hostPath) << "TWENY2_SCENE 4\n"
+            << "node -1 \"Level\" 31 44 14 0.75 1\n"
+            << "node -1 \"Unrelated\" 0 0 0 1 1\n"
+            << "node 0 \"Before\" 0 0 0 1 1\n"
+            << "scene_instance 0 \"Fixture\" 9 -10 70 -2 0 \"linked lamp.tweny2scene\"\n"
+            << "node 0 \"After\" 0 0 0 1 1\n"
+            << "animated_sprite 3 \"Front\" 6 8 0 1 1 \"../scene-sprite.bmp\" 1 2 0 0 4 4 2 0.125\n"
+            << "node 1 \"Unrelated child\" 0 0 0 1 1\n"
+            << "tilemap 3 \"Map\" 0 0 0 1 1 \"../tilemap project/maps/room map.tweny2map\"\n"
+            << "node 5 \"Hinge\" 3 2 45 2 0\n"
+            << "node 0 \"Fixture Copy\" 0 0 0 1 1\n"
+            << "node 1 \"Fixture Copy 2\" 0 0 0 1 1\n";
+
+        Tweny2SceneEditor::SceneDocument document;
+        std::string error;
+        require(document.open(hostPath, error), "Expected to open the branch duplication fixture");
+        const auto originalCount = document.asset().nodes.size();
+        require(!document.duplicateSelected(error) && !error.empty() && !document.dirty() &&
+                !document.canUndo() && !document.selected() && document.asset().nodes.size() == originalCount,
+                "Duplicating the scene root must leave the document untouched");
+        const auto selected = nodeIndex(document, "Fixture", 0);
+        document.select(selected);
+        require(document.duplicateSelected(error), "Expected to duplicate the selected linked branch");
+
+        const auto level = static_cast<int>(nodeIndex(document, "Level", -1));
+        const auto originalRoot = nodeIndex(document, "Fixture", level);
+        const auto copyRoot = nodeIndex(document, "Fixture Copy 2", level);
+        const auto& nodes = document.asset().nodes;
+        require(document.selected() == copyRoot && document.dirty() && !document.canRedo() &&
+                nodes.size() == originalCount + 4 && document.asset().validate(error),
+                "Duplication must select the new root and add only the authored branch");
+        require(nodeIndex(document, "Before", level) < originalRoot && originalRoot < copyRoot &&
+                copyRoot < nodeIndex(document, "After", level) &&
+                nodeIndex(document, "After", level) < nodeIndex(document, "Fixture Copy", level),
+                "The copy must follow the source while preserving the other siblings' draw order");
+        const auto& copiedRoot = nodes[copyRoot];
+        require(copiedRoot.scenePath == fs::canonical(linkedPath) && !copiedRoot.visible &&
+                at(copiedRoot.transform.position, 9, -10) && copiedRoot.transform.rotation == 70 &&
+                copiedRoot.transform.scale == -2, "The copy must retain the linked source and its local transform");
+
+        const auto front = nodeIndex(document, "Front", static_cast<int>(copyRoot));
+        const auto map = nodeIndex(document, "Map", static_cast<int>(copyRoot));
+        const auto hingeIndex = nodeIndex(document, "Hinge", static_cast<int>(front));
+        const auto& hinge = nodes[hingeIndex];
+        const auto originalFront = nodeIndex(document, "Front", static_cast<int>(originalRoot));
+        require(nodeIndex(document, "Hinge", static_cast<int>(originalFront)) != hingeIndex,
+                "The source must keep its own descendants");
+        require(front < map && nodes[map].tilemapPath == fs::canonical("tilemap project/maps/room map.tweny2map") &&
+                !hinge.visible && at(hinge.transform.position, 3, 2) && hinge.transform.rotation == 45 &&
+                hinge.transform.scale == 2, "The copy must retain its nested hierarchy, draw order, and tilemap reference");
+        const auto& sprite = nodes[front].sprite;
+        const SDL_Rect region{0, 0, 4, 4};
+        require(sprite && sprite->texturePath == fs::canonical("scene-sprite.bmp") && at(sprite->origin, 1, 2) &&
+                sprite->region && SDL_RectEquals(&*sprite->region, &region) && sprite->animation &&
+                sprite->animation->frameCount == 2 && sprite->animation->secondsPerFrame == 0.125f,
+                "The copy must retain its sprite region, pivot, and animation");
+
+        require(document.undo() && !document.dirty() && !document.canUndo() && document.canRedo() &&
+                document.selected() == selected && document.asset().nodes.size() == originalCount,
+                "One undo must remove the entire copy and restore source selection");
+        require(document.redo() && document.dirty() && document.selected() == copyRoot &&
+                document.asset().nodes.size() == originalCount + 4,
+                "One redo must restore the entire copy and its selection");
+    }
+
     void testSaveSceneBranch(SDL_Renderer* renderer) {
         const auto project = fs::path("branch export project");
         const auto source = project / "levels" / "rooftop.tweny2scene";
@@ -732,6 +803,7 @@ int main() {
         testAnimatedScene(renderer.get());
         testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
+        testDuplicateSceneBranch();
         testSaveSceneBranch(renderer.get());
         testSceneViewport();
     } catch (const std::exception& error) {

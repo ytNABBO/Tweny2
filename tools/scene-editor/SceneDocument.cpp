@@ -84,6 +84,27 @@ namespace Tweny2SceneEditor {
             return order;
         }
 
+        Tweny2::Scene2DAsset copyBranch(const SceneNodes& nodes, std::size_t root) {
+            Tweny2::Scene2DAsset branch;
+            branch.nodes.push_back(nodes[root]);
+            branch.nodes.back().parent = -1;
+
+            // Parents precede their children, even when branches are interleaved.
+            const auto outsideBranch = nodes.size();
+            std::vector<std::size_t> remap(nodes.size(), outsideBranch);
+            remap[root] = 0;
+            for (auto index = root + 1; index < nodes.size(); ++index) {
+                const auto& node = nodes[index];
+                if (node.parent < 0 || remap[node.parent] == outsideBranch) {
+                    continue;
+                }
+                remap[index] = branch.nodes.size();
+                branch.nodes.push_back(node);
+                branch.nodes.back().parent = static_cast<int>(remap[node.parent]);
+            }
+            return branch;
+        }
+
         struct ReorderedScene {
             Tweny2::Scene2DAsset asset;
             std::size_t selection;
@@ -240,25 +261,8 @@ namespace Tweny2SceneEditor {
             return false;
         }
 
-        const auto& nodes = asset().nodes;
-        Tweny2::Scene2DAsset branch;
-        auto& root = branch.nodes.emplace_back(nodes[*index]);
-        root.parent = -1;
-        root.transform = {};
-
-        // Parents precede their children, even when branches are interleaved.
-        const auto outsideBranch = nodes.size();
-        std::vector<std::size_t> remap(nodes.size(), outsideBranch);
-        remap[*index] = 0;
-        for (auto i = *index + 1; i < nodes.size(); ++i) {
-            const auto& node = nodes[i];
-            if (node.parent < 0 || remap[node.parent] == outsideBranch) {
-                continue;
-            }
-            remap[i] = branch.nodes.size();
-            branch.nodes.push_back(node);
-            branch.nodes.back().parent = static_cast<int>(remap[node.parent]);
-        }
+        auto branch = copyBranch(asset().nodes, *index);
+        branch.nodes.front().transform = {};
         return branch.save(path, error, Tweny2::AssetSaveMode::CreateNew);
     }
 
@@ -302,6 +306,55 @@ namespace Tweny2SceneEditor {
             return false;
         }
         record(std::move(next), index);
+        return true;
+    }
+
+    bool SceneDocument::duplicateSelected(std::string& error) {
+        const auto index = selected();
+        if (!index) {
+            error = "Select a node to duplicate its branch.";
+            return false;
+        }
+
+        const auto& source = asset().nodes[*index];
+        auto branch = copyBranch(asset().nodes, *index);
+        branch.nodes.front().parent = source.parent;
+        branch.nodes.front().name = availableName(asset(), source.parent, source.name + " Copy");
+        const auto insertion = *index + 1;
+        const bool hasSceneLink = std::any_of(branch.nodes.begin(), branch.nodes.end(), [](const auto& node) {
+            return node.scenePath.has_value();
+        });
+
+        auto next = asset();
+        auto insertAt = std::next(next.nodes.begin(), static_cast<std::ptrdiff_t>(insertion));
+        const auto shiftParent = [&](int& parent, std::size_t offset) {
+            constexpr auto maxIndex = static_cast<std::size_t>(std::numeric_limits<int>::max());
+            if (offset > maxIndex - static_cast<std::size_t>(parent)) {
+                error = "The duplicated scene hierarchy is outside the scene format's index range.";
+                return false;
+            }
+            parent += static_cast<int>(offset);
+            return true;
+        };
+        // Make space after the source without changing the order of the existing records.
+        for (auto node = insertAt; node != next.nodes.end(); ++node) {
+            if (node->parent >= 0 && static_cast<std::size_t>(node->parent) >= insertion &&
+                !shiftParent(node->parent, branch.nodes.size())) {
+                return false;
+            }
+        }
+        for (auto child = std::next(branch.nodes.begin()); child != branch.nodes.end(); ++child) {
+            if (!shiftParent(child->parent, insertion)) {
+                return false;
+            }
+        }
+        next.nodes.insert(insertAt, std::make_move_iterator(branch.nodes.begin()),
+                          std::make_move_iterator(branch.nodes.end()));
+
+        if (!(hasSceneLink ? next.validateSceneLinks(m_path, error) : next.validate(error))) {
+            return false;
+        }
+        record(std::move(next), insertion);
         return true;
     }
 
