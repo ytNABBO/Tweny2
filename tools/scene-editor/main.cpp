@@ -119,12 +119,22 @@ namespace {
         }
 
     private:
-        struct Drag {
+        struct PositionMove {
             Tweny2::Node2D* node;
-            SDL_Point start;
             SDL_FPoint initial;
             SDL_FPoint worldOrigin;
             Tweny2::Transform2D parentInverse;
+        };
+
+        struct Drag {
+            PositionMove move;
+            SDL_Point start;
+        };
+
+        struct Nudge {
+            PositionMove move;
+            SDL_Keycode key;
+            SDL_FPoint worldDelta{};
         };
 
         void updateLayout() {
@@ -262,7 +272,7 @@ namespace {
         }
 
         void frameSelection() {
-            finishDrag(false);
+            finishPendingMoves();
             if (!m_preview) {
                 return;
             }
@@ -670,7 +680,7 @@ namespace {
         }
 
         void action(SceneAction action) {
-            finishDrag(false);
+            finishPendingMoves();
             if (m_choosingParent && action != SceneAction::Reparent) {
                 return;
             }
@@ -774,19 +784,33 @@ namespace {
             }
         }
 
-        void startDrag(SDL_Point point, Tweny2::Node2D& node) {
+        std::optional<PositionMove> startPositionMove(Tweny2::Node2D& node) {
             const auto parent = node.parent()->worldTransform();
             if (parent.scale == 0.0f || !std::isfinite(parent.scale) || !std::isfinite(parent.rotation)) {
-                m_status = "Change the parent's transform before dragging this node.";
-                return;
+                m_status = "Change the parent's transform before moving this node.";
+                return std::nullopt;
             }
             const float inverseScale = 1.0f / parent.scale;
             if (!std::isfinite(inverseScale)) {
-                m_status = "The parent's scale is too small to drag this node.";
-                return;
+                m_status = "The parent's scale is too small to move this node.";
+                return std::nullopt;
             }
             const auto initial = node.localTransform().position;
-            m_drag = Drag{&node, point, initial, parent.transformPoint(initial), {{0, 0}, -parent.rotation, inverseScale}};
+            return PositionMove{&node, initial, parent.transformPoint(initial), {{}, -parent.rotation, inverseScale}};
+        }
+
+        void startDrag(SDL_Point point, Tweny2::Node2D& node) {
+            if (const auto move = startPositionMove(node)) {
+                m_drag = Drag{*move, point};
+            }
+        }
+
+        void movePosition(const PositionMove& move, SDL_FPoint worldDelta) {
+            const auto delta = move.parentInverse.transformPoint(worldDelta);
+            const SDL_FPoint position{move.initial.x + delta.x, move.initial.y + delta.y};
+            if (std::isfinite(position.x) && std::isfinite(position.y)) {
+                move.node->localTransform().position = position;
+            }
         }
 
         void moveDrag(const SDL_MouseMotionEvent& motion) {
@@ -798,18 +822,59 @@ namespace {
                 SDL_FPoint worldDelta{static_cast<float>((static_cast<double>(motion.x) - drag.start.x) / zoom),
                                       static_cast<float>((static_cast<double>(motion.y) - drag.start.y) / zoom)};
                 if (m_grid.snapping) {
-                    const auto snapped = snapGridDelta(drag.worldOrigin, worldDelta, m_grid.spacing);
+                    const auto snapped = snapGridDelta(drag.move.worldOrigin, worldDelta, m_grid.spacing);
                     if (!snapped) {
                         return;
                     }
                     worldDelta = *snapped;
                 }
-                const auto delta = drag.parentInverse.transformPoint(worldDelta);
-                const SDL_FPoint position{drag.initial.x + delta.x, drag.initial.y + delta.y};
-                if (std::isfinite(position.x) && std::isfinite(position.y)) {
-                    drag.node->localTransform().position = position;
+                movePosition(drag.move, worldDelta);
+            }
+        }
+
+        bool handleNudge(const SDL_KeyboardEvent& key, float distance) {
+            const auto code = key.keysym.sym;
+            SDL_FPoint step;
+            switch (code) {
+                case SDLK_LEFT: step = {-distance, 0}; break;
+                case SDLK_RIGHT: step = {distance, 0}; break;
+                case SDLK_UP: step = {0, -distance}; break;
+                case SDLK_DOWN: step = {0, distance}; break;
+                default: return false;
+            }
+            if (m_drag || m_panning) {
+                return true;
+            }
+            if (key.repeat == 0) {
+                finishNudge(true);
+                if (auto* node = previewSelection()) {
+                    if (const auto move = startPositionMove(*node)) {
+                        m_nudge = Nudge{*move, code};
+                    }
                 }
             }
+            if (m_nudge && m_nudge->key == code) {
+                auto& nudge = *m_nudge;
+                nudge.worldDelta.x += step.x;
+                nudge.worldDelta.y += step.y;
+                movePosition(nudge.move, nudge.worldDelta);
+            }
+            return true;
+        }
+
+        bool finishPositionMove(const PositionMove& move, bool commit) {
+            const auto position = move.node->localTransform().position;
+            if (commit && (position.x != move.initial.x || position.y != move.initial.y)) {
+                auto node = *selection();
+                node.transform.position = position;
+                std::string error;
+                if (m_document.editSelected(std::move(node), error)) {
+                    return true;
+                }
+                m_status = std::move(error);
+            }
+            move.node->localTransform().position = move.initial;
+            return false;
         }
 
         void finishDrag(bool commit) {
@@ -817,33 +882,41 @@ namespace {
             if (!m_drag) {
                 return;
             }
-            const auto drag = *m_drag;
+            const auto move = m_drag->move;
             m_drag.reset();
-            const auto position = drag.node->localTransform().position;
-            if (commit && (position.x != drag.initial.x || position.y != drag.initial.y)) {
-                auto node = *selection();
-                node.transform.position = position;
-                std::string error;
-                if (m_document.editSelected(std::move(node), error)) {
-                    refresh("Node moved.");
-                    return;
-                }
-                m_status = std::move(error);
+            if (finishPositionMove(move, commit)) {
+                refresh("Node moved.");
             }
-            drag.node->localTransform().position = drag.initial;
+        }
+
+        void finishNudge(bool commit) {
+            if (!m_nudge) {
+                return;
+            }
+            const auto move = m_nudge->move;
+            m_nudge.reset();
+            if (finishPositionMove(move, commit)) {
+                // The live preview already has the new position. Keep its animation and hierarchy scroll.
+                m_status = "Node moved.";
+            }
+        }
+
+        void finishPendingMoves() {
+            finishDrag(false);
+            finishNudge(true);
         }
 
         void mouseDown(const SDL_MouseButtonEvent& button) {
             const SDL_Point point{button.x, button.y};
             if (button.button == SDL_BUTTON_MIDDLE && SDL_PointInRect(&point, &m_layout.canvas)) {
-                finishDrag(false);
+                finishPendingMoves();
                 m_panning = true;
                 return;
             }
             if (button.button != SDL_BUTTON_LEFT || m_panning) {
                 return;
             }
-            finishDrag(false);
+            finishPendingMoves();
             if (const auto item = sceneActionAt(point, m_layout)) {
                 action(*item);
             } else if (SDL_PointInRect(&point, &m_layout.rootRow)) {
@@ -904,6 +977,9 @@ namespace {
                 }
                 return;
             }
+            if (!shortcut && !alt && handleNudge(key, shift ? static_cast<float>(m_grid.spacing) : 1.0f)) {
+                return;
+            }
             if (key.repeat == 0 && shortcut) {
                 switch (code) {
                     case SDLK_n: action(SceneAction::New); break;
@@ -920,25 +996,33 @@ namespace {
             } else if (!shortcut && key.repeat == 0) {
                 switch (code) {
                     case SDLK_DELETE: action(SceneAction::Remove); break;
-                    case SDLK_HOME: finishDrag(false); m_viewport.reset(); break;
+                    case SDLK_HOME: finishPendingMoves(); m_viewport.reset(); break;
                     case SDLK_f: frameSelection(); break;
                     case SDLK_g: action(SceneAction::ToggleGrid); break;
                     case SDLK_s: action(SceneAction::ToggleSnap); break;
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
-                    case SDLK_r: finishDrag(false); reloadAssets(); break;
+                    case SDLK_r: finishPendingMoves(); reloadAssets(); break;
                     case SDLK_F5: action(SceneAction::Play); break;
                     case SDLK_SPACE:
                         m_animationsPaused = !m_animationsPaused;
                         m_status = m_animationsPaused ? "Animation preview paused." : "Animation preview resumed.";
                         break;
-                    case SDLK_ESCAPE: if (m_drag || m_panning) { finishDrag(false); } else { requestClose(); } break;
+                    case SDLK_ESCAPE:
+                        if (m_nudge) {
+                            finishNudge(false);
+                        } else if (m_drag || m_panning) {
+                            finishDrag(false);
+                        } else {
+                            requestClose();
+                        }
+                        break;
                     default: break;
                 }
             }
         }
 
         void requestClose() {
-            finishDrag(false);
+            finishPendingMoves();
             if (canLeave()) {
                 m_running = false;
             }
@@ -954,7 +1038,7 @@ namespace {
                 updateLayout();
             }
             if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                finishDrag(false);
+                finishPendingMoves();
             }
             if (m_playtest) {
                 handlePlaytestEvent(event);
@@ -972,6 +1056,11 @@ namespace {
                 }
                 switch (event.type) {
                     case SDL_KEYDOWN: keyDown(event.key); break;
+                    case SDL_KEYUP:
+                        if (m_nudge && m_nudge->key == event.key.keysym.sym) {
+                            finishNudge(true);
+                        }
+                        break;
                     case SDL_MOUSEBUTTONDOWN: mouseDown(event.button); break;
                     case SDL_MOUSEBUTTONUP:
                         if (event.button.button == SDL_BUTTON_LEFT && m_drag) { finishDrag(true); }
@@ -980,7 +1069,7 @@ namespace {
                     case SDL_MOUSEMOTION: moveDrag(event.motion); break;
                     case SDL_MOUSEWHEEL: mouseWheel(event.wheel); break;
                     case SDL_DROPFILE:
-                        finishDrag(false);
+                        finishPendingMoves();
                         if (dropped && !m_choosingParent) {
                             const auto path = fs::u8path(dropped.get());
                             if (Tweny2::isTilemapAssetPath(path)) {
@@ -1014,6 +1103,7 @@ namespace {
         std::vector<SceneRow> m_rows;
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
+        std::optional<Nudge> m_nudge;
         std::optional<ScenePlaytest> m_playtest;
         Uint64 m_previousFrameTick = 0;
         SceneViewport m_viewport;
