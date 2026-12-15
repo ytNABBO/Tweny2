@@ -57,6 +57,8 @@ Build the Tweny2 checkout and launch `./build/Tweny2SceneEditor`. Open an existi
 
 Select **Scene root** or the parent you want in the **Hierarchy**, then choose **+ Node** or **+ Sprite**. A node groups its children so they move, rotate, and scale together. For a sprite, choose an image path and optionally enter a pivot and an atlas region in the order X, Y, width, height. Relative image paths start at the current scene's directory, or the working directory for a new scene.
 
+Click the arrow beside a branch in the **Hierarchy** to collapse or expand its rows. Collapsing a branch selects its root if a descendant was selected. Selecting a node on the canvas opens its ancestors and scrolls the hierarchy to its row. Each scene opens with its branches expanded.
+
 To animate a sprite, enter the first frame's atlas region, the **Frame count**, and **Seconds per frame**. The frame rectangles must be the same size, side by side from left to right. Clear both animation fields to use a static sprite. In the editor, press **Space** to pause or resume animation previews.
 
 Choose **+ Map** or press **Ctrl+M** to add an existing `.tweny2map` under the selected parent. You can also drop the file into the editor. Relative paths work the same way as they do for sprites. The map's layers draw together from its top-left corner, which is the node's origin. Use **Edit Map** to change the reference. Paint tiles in `Tweny2Editor`, save the map there, then press **R** in the scene editor to reload the referenced assets while keeping your scene edits.

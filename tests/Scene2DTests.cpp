@@ -8,13 +8,16 @@
 #include "graphics/Tilemap2D.h"
 #include "graphics/TilemapAsset.h"
 #include "../tools/scene-editor/SceneDocument.h"
+#include "../tools/scene-editor/SceneHierarchy.h"
 #include "../tools/scene-editor/ScenePlaytest.h"
 #include "../tools/scene-editor/SceneViewport.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -606,6 +609,70 @@ namespace {
                 "Reparenting under a rotated and negatively scaled parent must preserve the subtree's world transform");
     }
 
+    void testSceneHierarchyCollapse() {
+        const fs::path fixture = "hierarchy collapse.tweny2scene";
+        std::ofstream(fixture) << "TWENY2_SCENE 1\n"
+            << "node -1 \"Hall\" 0 0 0 1 1\n"
+            << "node -1 \"Studio\" 0 0 0 1 1\n"
+            << "node 0 \"Shelf\" 0 0 0 1 1\n"
+            << "node 1 \"Shelf\" 0 0 0 1 1\n"
+            << "node 0 \"Frame\" 0 0 0 1 1\n"
+            << "node 2 \"Photo\" 0 0 0 1 1\n"
+            << "node 3 \"Jar\" 0 0 0 1 1\n"
+            << "node 4 \"Label\" 0 0 0 1 1\n";
+
+        Tweny2SceneEditor::SceneDocument document;
+        Tweny2SceneEditor::SceneHierarchy hierarchy;
+        std::string error;
+        require(document.open(fixture, error), "Unable to open the hierarchy collapse fixture");
+        const auto rowsMatch = [&](std::initializer_list<std::size_t> order) {
+            const auto rows = hierarchy.rows(document.asset());
+            return std::equal(rows.begin(), rows.end(), order.begin(), order.end(),
+                              [](const auto& row, std::size_t node) { return row.node == node; });
+        };
+
+        require(rowsMatch({0, 2, 5, 4, 7, 1, 3, 6}),
+                "The hierarchy must show interleaved records in authored tree order");
+        const auto rows = hierarchy.rows(document.asset());
+        require(rows[0].depth == 0 && rows[0].hasChildren && !rows[0].collapsed &&
+                rows[1].depth == 1 && rows[1].hasChildren &&
+                rows[2].depth == 2 && !rows[2].hasChildren && !rows[2].collapsed,
+                "Only authored branches with children should show disclosure arrows");
+        require(!hierarchy.toggle(document.asset(), 5) && rowsMatch({0, 2, 5, 4, 7, 1, 3, 6}),
+                "A leaf has no disclosure state to toggle");
+
+        require(hierarchy.toggle(document.asset(), 2) && hierarchy.toggle(document.asset(), 4) &&
+                rowsMatch({0, 2, 4, 1, 3, 6}),
+                "Collapsing branches must hide their descendants and keep a same-named branch elsewhere open");
+        const auto collapsed = hierarchy.rows(document.asset());
+        require(collapsed[1].hasChildren && collapsed[1].collapsed,
+                "A collapsed row must still show that it has children");
+        require(hierarchy.toggle(document.asset(), 0) && rowsMatch({0, 1, 3, 6}),
+                "Collapsing a parent must hide nested rows");
+        require(!hierarchy.toggle(document.asset(), 0) && rowsMatch({0, 2, 4, 1, 3, 6}),
+                "Reopening an ancestor must preserve nested collapse state");
+        require(!hierarchy.reveal(document.asset(), 2) && rowsMatch({0, 2, 4, 1, 3, 6}),
+                "Revealing an already visible collapsed row must keep its children hidden");
+        require(hierarchy.toggle(document.asset(), 0) && hierarchy.reveal(document.asset(), 5) &&
+                rowsMatch({0, 2, 5, 4, 1, 3, 6}) && !hierarchy.reveal(document.asset(), 5),
+                "Revealing a descendant must open its ancestors while keeping other branches collapsed");
+
+        document.select(0);
+        require(document.moveSelectedSibling(true), "Expected to reorder the root branches");
+        const auto hall = static_cast<int>(nodeIndex(document, "Hall", -1));
+        const auto frame = nodeIndex(document, "Frame", hall);
+        const auto reordered = hierarchy.rows(document.asset());
+        require(frame != 4 && reordered.size() == 7 &&
+                reordered.front().node == nodeIndex(document, "Studio", -1) &&
+                reordered.back().node == frame && reordered.back().collapsed,
+                "Collapse state must follow the branch when reordering changes its record index");
+        hierarchy.reset();
+        const auto expanded = hierarchy.rows(document.asset());
+        require(expanded.size() == 8 && expanded.back().node == nodeIndex(document, "Label", static_cast<int>(frame)) &&
+                std::none_of(expanded.begin(), expanded.end(), [](const auto& row) { return row.collapsed; }),
+                "Resetting the hierarchy view must reopen every branch");
+    }
+
     void testDuplicateSceneBranch() {
         const auto project = fs::path("branch duplication project");
         const auto hostPath = project / "host.tweny2scene";
@@ -930,6 +997,7 @@ int main() {
         testAnimatedScene(renderer.get());
         testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
+        testSceneHierarchyCollapse();
         testDuplicateSceneBranch();
         testSceneBranchClipboard();
         testSaveSceneBranch(renderer.get());

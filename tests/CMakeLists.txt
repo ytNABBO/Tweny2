@@ -29,6 +29,7 @@ add_test(NAME Tweny2.Tilemap COMMAND Tweny2TilemapTests
 add_executable(Tweny2Scene2DTests
     Scene2DTests.cpp
     ../tools/scene-editor/SceneDocument.cpp
+    ../tools/scene-editor/SceneHierarchy.cpp
     ../tools/scene-editor/ScenePlaytest.cpp
     ../tools/scene-editor/SceneViewport.cpp
     ../tools/editor/Playtest.cpp

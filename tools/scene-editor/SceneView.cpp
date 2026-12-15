@@ -48,6 +48,29 @@ namespace Tweny2SceneEditor {
             return layout.buttons[buttonIndex(action)];
         }
 
+        SDL_Rect hierarchyRow(const SceneLayout& layout, std::size_t offset) {
+            return {layout.rows.x, layout.rows.y + static_cast<int>(offset) * layout.rowHeight,
+                    layout.rows.w, layout.rowHeight - 2};
+        }
+
+        int hierarchyIconX(const SDL_Rect& item, const SceneRow& row) {
+            return item.x + 11 * std::min(row.depth + 1, 9);
+        }
+
+        SDL_Rect hierarchyDisclosure(const SDL_Rect& item, const SceneRow& row) {
+            constexpr int width = 10;
+            return {hierarchyIconX(item, row) - width, item.y, width, item.h};
+        }
+
+        void drawDisclosure(SDL_Renderer* renderer, const SDL_Rect& rect, bool collapsed, SDL_Color color) {
+            const int x = rect.x + rect.w / 2;
+            const int y = rect.y + rect.h / 2;
+            const SDL_Point right[]{{x - 2, y - 3}, {x + 1, y}, {x - 2, y + 3}};
+            const SDL_Point down[]{{x - 3, y - 2}, {x, y + 1}, {x + 3, y - 2}};
+            SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+            SDL_RenderDrawLines(renderer, collapsed ? right : down, 3);
+        }
+
         void drawToolbar(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          SceneViewMode mode) {
             fill(renderer, {0, 0, layout.width, WORKSPACE_Y - 9}, PANEL);
@@ -117,17 +140,19 @@ namespace Tweny2SceneEditor {
                 const auto& row = rows[start + offset];
                 const auto& node = document.asset().nodes[row.node];
                 const bool selected = document.selected() == row.node;
-                const SDL_Rect item{layout.rows.x, layout.rows.y + static_cast<int>(offset) * layout.rowHeight,
-                                    layout.rows.w, layout.rowHeight - 2};
+                const auto item = hierarchyRow(layout, offset);
                 fill(renderer, item, selected ? SELECTION : CONTROL);
                 if (selected) {
                     fill(renderer, {item.x, item.y, 3, item.h}, ACCENT);
                 }
-                const int indentation = 11 * std::min(row.depth + 1, 9);
-                const int iconX = item.x + indentation;
+                const int iconX = hierarchyIconX(item, row);
                 const SDL_Color icon = !node.visible ? MUTED : node.scenePath ? LINKED_SCENE :
                                        node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT;
-                fill(renderer, {iconX - 6, item.y + 10, 4, 1}, BORDER);
+                if (row.hasChildren) {
+                    drawDisclosure(renderer, hierarchyDisclosure(item, row), row.collapsed, selected ? ACCENT : MUTED);
+                } else {
+                    fill(renderer, {iconX - 6, item.y + 10, 4, 1}, BORDER);
+                }
                 if (node.scenePath) {
                     outline(renderer, {iconX + 2, item.y + 6, 6, 6}, icon);
                     outline(renderer, {iconX, item.y + 8, 6, 6}, icon);
@@ -363,38 +388,9 @@ namespace Tweny2SceneEditor {
         return std::nullopt;
     }
 
-    std::vector<SceneRow> sceneRows(const Tweny2::Scene2DAsset& asset) {
-        const auto count = asset.nodes.size();
-        std::vector<std::size_t> firstChild(count + 1, count);
-        std::vector<std::size_t> nextSibling(count, count);
-        // Link siblings in insertion order without reordering the serialized node indices.
-        for (std::size_t remaining = count; remaining > 0; --remaining) {
-            const auto index = remaining - 1;
-            const auto parent = asset.nodes[index].parent;
-            const auto parentIndex = parent < 0 || static_cast<std::size_t>(parent) >= index
-                ? count : static_cast<std::size_t>(parent);
-            nextSibling[index] = firstChild[parentIndex];
-            firstChild[parentIndex] = index;
-        }
-
-        std::vector<SceneRow> rows;
-        rows.reserve(count);
-        std::vector<SceneRow> pending;
-        if (count != 0) {
-            pending.push_back({firstChild[count], 0});
-        }
-        while (!pending.empty()) {
-            const auto row = pending.back();
-            pending.pop_back();
-            rows.push_back(row);
-            if (nextSibling[row.node] != count) {
-                pending.push_back({nextSibling[row.node], row.depth});
-            }
-            if (firstChild[row.node] != count) {
-                pending.push_back({firstChild[row.node], row.depth + 1});
-            }
-        }
-        return rows;
+    bool sceneDisclosureAt(SDL_Point point, const SceneLayout& layout, std::size_t offset, const SceneRow& row) {
+        const auto disclosure = hierarchyDisclosure(hierarchyRow(layout, offset), row);
+        return row.hasChildren && SDL_PointInRect(&point, &disclosure);
     }
 
     void drawSceneGrid(SDL_Renderer* renderer, SDL_Point canvasSize, const SceneGridLines& grid) {

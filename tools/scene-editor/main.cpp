@@ -97,6 +97,7 @@ namespace {
             }
             clearPreview();
             m_viewport.reset();
+            m_hierarchy.reset();
             m_firstRow = 0;
             refresh("Scene opened.");
             return true;
@@ -150,9 +151,14 @@ namespace {
             return m_rows.size() > visible ? m_rows.size() - visible : 0;
         }
 
-        void revealSelection() {
-            m_firstRow = std::min(m_firstRow, lastRowOffset());
+        void revealSelection(bool documentChanged = false) {
             const auto selection = m_document.selected();
+            const bool expanded = selection && !m_choosingParent &&
+                                  m_hierarchy.reveal(m_document.asset(), *selection);
+            if (documentChanged || expanded) {
+                m_rows = m_hierarchy.rows(m_document.asset());
+            }
+            m_firstRow = std::min(m_firstRow, lastRowOffset());
             if (!selection || m_layout.visibleRows == 0) {
                 return;
             }
@@ -172,8 +178,7 @@ namespace {
 
         void refresh(std::string status) {
             m_status = std::move(status);
-            m_rows = sceneRows(m_document.asset());
-            revealSelection();
+            revealSelection(true);
             std::string error;
             m_preview = m_document.asset().instantiate(m_assets, m_renderer.get(), error, m_document.path());
             if (!m_preview) {
@@ -605,10 +610,24 @@ namespace {
         void toggleParentPicker() {
             if (m_choosingParent) {
                 m_choosingParent = false;
+                revealSelection();
                 m_status = "Parent selection canceled.";
             } else if (m_document.selected()) {
                 m_choosingParent = true;
                 m_status = "Click the new parent or Scene root. Press Esc to cancel.";
+            }
+        }
+
+        void toggleHierarchyBranch(std::size_t node) {
+            const auto& asset = m_document.asset();
+            const bool collapsed = m_hierarchy.toggle(asset, node);
+            m_rows = m_hierarchy.rows(asset);
+            m_firstRow = std::min(m_firstRow, lastRowOffset());
+
+            const auto selection = m_document.selected();
+            if (collapsed && selection && !m_choosingParent &&
+                std::none_of(m_rows.begin(), m_rows.end(), [&](const SceneRow& row) { return row.node == *selection; })) {
+                m_document.select(node);
             }
         }
 
@@ -690,6 +709,7 @@ namespace {
                         m_document.newScene();
                         clearPreview();
                         m_viewport.reset();
+                        m_hierarchy.reset();
                         refresh("New scene.");
                     }
                     break;
@@ -943,9 +963,15 @@ namespace {
             } else if (SDL_PointInRect(&point, &m_layout.rootRow)) {
                 selectHierarchyNode(std::nullopt);
             } else if (SDL_PointInRect(&point, &m_layout.rows)) {
-                const auto row = m_firstRow + static_cast<std::size_t>((point.y - m_layout.rows.y) / m_layout.rowHeight);
-                if (row < m_rows.size()) {
-                    selectHierarchyNode(m_rows[row].node);
+                const auto offset = static_cast<std::size_t>((point.y - m_layout.rows.y) / m_layout.rowHeight);
+                const auto index = m_firstRow + offset;
+                if (index < m_rows.size()) {
+                    const auto row = m_rows[index];
+                    if (sceneDisclosureAt(point, m_layout, offset, row)) {
+                        toggleHierarchyBranch(row.node);
+                    } else {
+                        selectHierarchyNode(row.node);
+                    }
                 }
             } else if (!m_choosingParent && SDL_PointInRect(&point, &m_layout.canvas)) {
                 selectCanvasNode(point);
@@ -1124,6 +1150,7 @@ namespace {
         std::optional<Tweny2::Scene2DAsset> m_copiedBranch;
         EditorDialog m_dialog;
         SceneLayout m_layout{};
+        SceneHierarchy m_hierarchy;
         std::vector<SceneRow> m_rows;
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
