@@ -43,6 +43,16 @@ namespace Tweny2SceneEditor {
         return result;
     }
 
+    std::optional<SDL_FPoint> SceneViewport::worldPosition(SDL_Point screen, SDL_Rect canvas) const {
+        SDL_FPoint world;
+        if (SDL_PointInRect(&screen, &canvas) &&
+            storePoint(m_offset.x + (static_cast<double>(screen.x) - canvas.x) / m_zoom,
+                       m_offset.y + (static_cast<double>(screen.y) - canvas.y) / m_zoom, world)) {
+            return world;
+        }
+        return std::nullopt;
+    }
+
     bool SceneViewport::zoomAt(SDL_Point pointer, float wheelSteps, SDL_Rect canvas) {
         const double x = static_cast<double>(pointer.x) - canvas.x;
         const double y = static_cast<double>(pointer.y) - canvas.y;

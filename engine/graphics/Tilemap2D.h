@@ -18,6 +18,7 @@ namespace Tweny2 {
     protected:
         void onDraw(SDL_Renderer* renderer, const Transform2D& transform) const override;
         std::optional<SDL_FRect> localBounds() const override;
+        bool hitTestLocal(SDL_FPoint point) const override { return m_tilemap.hasDrawableTileAt(point); }
 
     private:
         Tilemap m_tilemap;

@@ -16,6 +16,11 @@ namespace Tweny2 {
             return std::isfinite(point.x) && std::isfinite(point.y);
         }
 
+        bool hasArea(const Transform2D& transform) {
+            return finitePoint(transform.position) && std::isfinite(transform.rotation) &&
+                   std::isfinite(transform.scale) && transform.scale != 0.0f;
+        }
+
         class TraversalGuard {
         public:
             explicit TraversalGuard(bool& active) : m_active(active) { m_active = true; }
@@ -59,10 +64,8 @@ namespace Tweny2 {
     }
 
     std::optional<SDL_FRect> Node2D::worldBounds() const {
-        for (auto* ancestor = m_parent; ancestor; ancestor = ancestor->parent()) {
-            if (!ancestor->m_visible) {
-                return std::nullopt;
-            }
+        if (!ancestorsVisible()) {
+            return std::nullopt;
         }
 
         const auto infinity = std::numeric_limits<float>::infinity();
@@ -75,6 +78,19 @@ namespace Tweny2 {
             return SDL_FRect{low.x, low.y, width, height};
         }
         return std::nullopt;
+    }
+
+    const Node2D* Node2D::pick(SDL_FPoint worldPoint) const {
+        return finitePoint(worldPoint) && ancestorsVisible() ? pickSubtree(worldTransform(), worldPoint) : nullptr;
+    }
+
+    bool Node2D::ancestorsVisible() const {
+        for (auto* ancestor = m_parent; ancestor; ancestor = ancestor->m_parent) {
+            if (!ancestor->m_visible) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool Node2D::removeChild(Node2D& child) {
@@ -137,8 +153,7 @@ namespace Tweny2 {
     }
 
     void Node2D::includeBounds(const Transform2D& worldTransform, SDL_FPoint& low, SDL_FPoint& high) const {
-        if (!m_visible || !finitePoint(worldTransform.position) || !std::isfinite(worldTransform.rotation) ||
-            !std::isfinite(worldTransform.scale) || worldTransform.scale == 0.0f) {
+        if (!m_visible || !hasArea(worldTransform)) {
             return;
         }
 
@@ -164,5 +179,31 @@ namespace Tweny2 {
         for (const auto& child : m_children) {
             child->includeBounds(compose(worldTransform, child->m_transform), low, high);
         }
+    }
+
+    const Node2D* Node2D::pickSubtree(const Transform2D& worldTransform, SDL_FPoint worldPoint) const {
+        if (!m_visible || !hasArea(worldTransform)) {
+            return nullptr;
+        }
+        // Children draw after their parent and later siblings draw on top.
+        for (auto child = m_children.rbegin(); child != m_children.rend(); ++child) {
+            if (const auto* hit = (*child)->pickSubtree(compose(worldTransform, (*child)->m_transform), worldPoint)) {
+                return hit;
+            }
+        }
+
+        const auto bounds = localBounds();
+        if (!bounds) {
+            return nullptr;
+        }
+        const SDL_FPoint offset{(worldPoint.x - worldTransform.position.x) / worldTransform.scale,
+                                (worldPoint.y - worldTransform.position.y) / worldTransform.scale};
+        const Transform2D inverseRotation{{}, -worldTransform.rotation};
+        const auto point = inverseRotation.transformPoint(offset);
+        if (point.x >= bounds->x && point.x - bounds->x < bounds->w &&
+            point.y >= bounds->y && point.y - bounds->y < bounds->h && hitTestLocal(point)) {
+            return this;
+        }
+        return nullptr;
     }
 }

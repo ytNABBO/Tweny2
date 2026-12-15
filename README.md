@@ -61,7 +61,9 @@ To animate a sprite, enter the first frame's atlas region, the **Frame count**, 
 
 Choose **+ Map** or press **Ctrl+M** to add an existing `.tweny2map` under the selected parent. You can also drop the file into the editor. Relative paths work the same way as they do for sprites. The map's layers draw together from its top-left corner, which is the node's origin. Use **Edit Map** to change the reference. Paint tiles in `Tweny2Editor`, save the map there, then press **R** in the scene editor to reload the referenced assets while keeping your scene edits.
 
-Select a node and drag its teal handle in the canvas to move it. **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree.
+Click a sprite, a painted tile, or a linked scene's artwork in the canvas to select it. Drag the artwork to move the selected node or linked instance. When artwork overlaps, the frontmost item takes the click. Clicking empty canvas selects **Scene root**. You can also select a node in the hierarchy and drag its teal handle to move it, including groups with no artwork of their own.
+
+**Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree.
 
 Scroll over the canvas to zoom around the pointer and middle-drag to pan. Press **F** to frame the selected branch, or select **Scene root** and press **F** to frame the whole visible scene. The zoom range is 12.5% to 800%. If a selected node has no visible content, **F** centers its origin at the current zoom. Press **Home** to reset pan and zoom.
 

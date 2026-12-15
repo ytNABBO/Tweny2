@@ -44,6 +44,9 @@ namespace Tweny2 {
         // Axis-aligned world bounds of the visible drawables in this branch.
         std::optional<SDL_FRect> worldBounds() const;
 
+        // The last visible drawable in this branch covering a world point.
+        const Node2D* pick(SDL_FPoint worldPoint) const;
+
         Node2D* parent() { return m_parent; }
         const Node2D* parent() const { return m_parent; }
 
@@ -70,6 +73,8 @@ namespace Tweny2 {
         virtual void onUpdate(float) {}
         virtual void onDraw(SDL_Renderer*, const Transform2D&) const {}
         virtual std::optional<SDL_FRect> localBounds() const { return std::nullopt; }
+        // Refine a hit that is already inside the drawable's local bounds.
+        virtual bool hitTestLocal(SDL_FPoint) const { return true; }
 
     private:
         friend class Scene2D;
@@ -82,6 +87,8 @@ namespace Tweny2 {
         void drawSubtree(SDL_Renderer* renderer, const Transform2D& worldTransform,
                          SDL_FPoint viewOffset, float viewScale) const;
         void includeBounds(const Transform2D& worldTransform, SDL_FPoint& low, SDL_FPoint& high) const;
+        const Node2D* pickSubtree(const Transform2D& worldTransform, SDL_FPoint worldPoint) const;
+        bool ancestorsVisible() const;
 
         Node2D* m_parent = nullptr;
         std::string m_name;

@@ -5,6 +5,7 @@
 #include "../editor/EditorDialog.h"
 #include "../editor/EditorView.h"
 #include "assets/AssetManager.h"
+#include "core/SceneInstance2D.h"
 #include "graphics/Tilemap.h"
 #include "graphics/Tilemap2D.h"
 #include "graphics/TilemapAsset.h"
@@ -216,6 +217,32 @@ namespace {
                 node = node->findChild(nodes[*it].name);
             }
             return node;
+        }
+
+        std::optional<std::size_t> editableIndex(const Tweny2::Node2D& hit) const {
+            std::vector<std::string_view> path;
+            for (auto* node = &hit; node->parent(); node = node->parent()) {
+                const auto* instance = dynamic_cast<const Tweny2::SceneInstance2D*>(node->parent());
+                if (instance && instance->content() == node) {
+                    // The linked source is edited in its own document.
+                    path.clear();
+                } else {
+                    path.push_back(node->name());
+                }
+            }
+
+            const auto& nodes = m_document.asset().nodes;
+            int parent = -1;
+            for (std::size_t index = 0; index < nodes.size() && !path.empty(); ++index) {
+                if (nodes[index].parent == parent && nodes[index].name == path.back()) {
+                    parent = static_cast<int>(index);
+                    path.pop_back();
+                }
+            }
+            if (path.empty() && parent >= 0) {
+                return static_cast<std::size_t>(parent);
+            }
+            return std::nullopt;
         }
 
         SDL_FPoint screenPosition(const Tweny2::Node2D& node) const {
@@ -701,16 +728,29 @@ namespace {
             }
         }
 
-        void startDrag(SDL_Point point) {
-            auto* node = previewSelection();
-            if (!node) {
-                return;
+        void selectCanvasNode(SDL_Point point) {
+            if (auto* node = previewSelection()) {
+                const auto pos = screenPosition(*node);
+                const auto& canvas = m_layout.canvas;
+                if (pos.x >= canvas.x && pos.x < canvas.x + canvas.w &&
+                    pos.y >= canvas.y && pos.y < canvas.y + canvas.h &&
+                    std::abs(point.x - pos.x) <= 10 && std::abs(point.y - pos.y) <= 10) {
+                    startDrag(point, *node);
+                    return;
+                }
             }
-            const auto pos = screenPosition(*node);
-            if (!(std::abs(point.x - pos.x) <= 10 && std::abs(point.y - pos.y) <= 10)) {
-                return;
+
+            const auto world = m_viewport.worldPosition(point, m_layout.canvas);
+            const auto* hit = m_preview && world ? m_preview->root().pick(*world) : nullptr;
+            m_document.select(hit ? editableIndex(*hit) : std::nullopt);
+            revealSelection();
+            if (auto* node = previewSelection()) {
+                startDrag(point, *node);
             }
-            const auto parent = node->parent()->worldTransform();
+        }
+
+        void startDrag(SDL_Point point, Tweny2::Node2D& node) {
+            const auto parent = node.parent()->worldTransform();
             if (parent.scale == 0.0f || !std::isfinite(parent.scale) || !std::isfinite(parent.rotation)) {
                 m_status = "Change the parent's transform before dragging this node.";
                 return;
@@ -720,7 +760,7 @@ namespace {
                 m_status = "The parent's scale is too small to drag this node.";
                 return;
             }
-            m_drag = Drag{node, point, node->localTransform().position, {{0, 0}, -parent.rotation, inverseScale}};
+            m_drag = Drag{&node, point, node.localTransform().position, {{0, 0}, -parent.rotation, inverseScale}};
         }
 
         void moveDrag(const SDL_MouseMotionEvent& motion) {
@@ -766,9 +806,10 @@ namespace {
                 m_panning = true;
                 return;
             }
-            if (button.button != SDL_BUTTON_LEFT) {
+            if (button.button != SDL_BUTTON_LEFT || m_panning) {
                 return;
             }
+            finishDrag(false);
             if (const auto item = sceneActionAt(point, m_layout)) {
                 action(*item);
             } else if (SDL_PointInRect(&point, &m_layout.rootRow)) {
@@ -779,7 +820,7 @@ namespace {
                     selectHierarchyNode(m_rows[row].node);
                 }
             } else if (!m_choosingParent && SDL_PointInRect(&point, &m_layout.canvas)) {
-                startDrag(point);
+                selectCanvasNode(point);
             }
         }
 
@@ -896,7 +937,7 @@ namespace {
                     case SDL_KEYDOWN: keyDown(event.key); break;
                     case SDL_MOUSEBUTTONDOWN: mouseDown(event.button); break;
                     case SDL_MOUSEBUTTONUP:
-                        if (event.button.button == SDL_BUTTON_LEFT) { finishDrag(true); }
+                        if (event.button.button == SDL_BUTTON_LEFT && m_drag) { finishDrag(true); }
                         if (event.button.button == SDL_BUTTON_MIDDLE) { m_panning = false; }
                         break;
                     case SDL_MOUSEMOTION: moveDrag(event.motion); break;

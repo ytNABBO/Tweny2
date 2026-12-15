@@ -186,6 +186,19 @@ namespace Tweny2 {
         drawTransformed(renderer, Transform2D{{-offsetX, -offsetY}});
     }
 
+    bool Tilemap::hasDrawableTileAt(SDL_FPoint point) const {
+        const double x = point.x;
+        const double y = point.y;
+        if (!m_tileset || !m_tileset->isValid() ||
+            !(x >= 0.0 && x < getWidthPixels() && y >= 0.0 && y < getHeightPixels())) {
+            return false;
+        }
+        const int column = static_cast<int>(x / m_tileSize);
+        const int row = static_cast<int>(y / m_tileSize);
+        return m_map.tileAt(column, row) != 0 || std::any_of(m_layers.begin(), m_layers.end(),
+            [&](const TilemapLayer& layer) { return layer.data.tileAt(column, row) != 0; });
+    }
+
     void Tilemap::drawTransformed(SDL_Renderer* renderer, const Transform2D& transform) const {
         SDL_Texture* texture = m_tileset ? m_tileset->getSDLTexture() : nullptr;
         const float tileSize = m_tileSize * std::abs(transform.scale);

@@ -165,6 +165,17 @@ namespace {
         const auto bounds = parent.worldBounds();
         require(bounds && at({bounds->x, bounds->y}, 20, 28) && at({bounds->w, bounds->h}, 8, 8),
                 "Group bounds must include the transformed sprite region and pivot");
+        require(scene.root().pick({24, 34}) == &sprite && !scene.root().pick({24, 26}),
+                "Picking must use the transformed sprite region and pivot");
+        sprite.localTransform().rotation = -45.0f;
+        require(scene.root().pick({24, 30}) == &sprite && !scene.root().pick({20, 26}),
+                "Picking must exclude the empty corners of a rotated sprite's world bounds");
+        sprite.localTransform().rotation = 0.0f;
+        auto& front = scene.root().addChild<Tweny2::Sprite2D>(&texture);
+        front.localTransform().position = {22, 32};
+        require(scene.root().pick({24, 34}) == &front, "A later branch must pick before an earlier branch's child");
+        front.setVisible(false);
+        require(scene.root().pick({24, 34}) == &sprite, "Picking must skip a hidden drawable");
         scene.setViewScale(2.0f);
         SDL_RenderClear(renderer);
         scene.render();
@@ -178,8 +189,11 @@ namespace {
         scene.render();
         require(pixelAt(renderer, 22, 23) == green, "Expected negative scale to turn the sprite around its pivot");
         require(pixelAt(renderer, 22, 31) == black, "Expected the previous sprite position to clear");
+        require(scene.root().pick({24, 26}) == &sprite && !scene.root().pick({24, 34}),
+                "Picking must respect negative scale");
         parent.setVisible(false);
         require(!sprite.worldBounds() && !scene.root().worldBounds(), "Hidden ancestors must suppress drawable bounds");
+        require(!sprite.pick({24, 26}) && !scene.root().pick({24, 26}), "Picking must skip hidden branches");
         texture.destroy();
     }
 
@@ -395,12 +409,15 @@ namespace {
         scene->render();
         require(pixelAt(renderer, 16, 42) == red && pixelAt(renderer, 42, 9) == red,
                 "Both links must render the source scene's first frame");
+        require(scene->root().pick({16, 42}) == lamp, "Picking must reach visible nested linked content");
         first->setVisible(false);
         scene->update(0.125f);
         SDL_RenderClear(renderer);
         scene->render();
         require(pixelAt(renderer, 16, 42) == black && pixelAt(renderer, 42, 9) == green,
                 "Visibility and animated playback must work independently across linked instances");
+        require(!scene->root().pick({16, 42}) && scene->root().pick({42, 9}),
+                "Picking must respect each linked instance's visibility");
 
         const auto original = readText(hostPath);
         const auto backward = hostPath.parent_path() / "backward.tweny2scene";
@@ -430,6 +447,7 @@ namespace {
         Tweny2::TilemapData overlay;
         require(overlay.create(3, 2, error), "Unable to create the overlay fixture");
         overlay.setTile(1, 0, 2);
+        overlay.setTile(2, 1, 1);
         const Tweny2::TilemapSettings settings{"scene-sprite.bmp", 4, 2, {2}};
         require(Tweny2::TilemapAsset::save(mapPath, base, settings, {{"Objects", overlay, true}},
                                             {{"Player spawn", 0, 0}}, error),
@@ -488,6 +506,9 @@ namespace {
         require(pixelAt(renderer, 22, 23) == red && pixelAt(renderer, 22, 31) == green &&
                 pixelAt(renderer, 22, 39) == red && pixelAt(renderer, 30, 23) == black,
                 "Expected the transformed map base, overlay, and child sprite in draw order");
+        require(scene->root().pick({24, 26}) == map && scene->root().pick({16, 42}) == map &&
+                scene->root().pick({24, 42}) == map->findChild("Actor") && !scene->root().pick({16, 26}),
+                "Picking must cover occupied base and overlay tiles, skip gaps, and prefer children");
         map->setVisible(false);
         SDL_RenderClear(renderer);
         scene->render();
@@ -672,6 +693,9 @@ namespace {
                 at(view.screenPosition(point, canvas), 442, 226), "Zoom must hold the world point under the cursor in place");
         view.pan(20, -30);
         require(at(view.screenPosition(point, canvas), 462, 196), "Panning must follow screen distance at any zoom");
+        const auto world = view.worldPosition({462, 196}, canvas);
+        require(world && at(*world, point.x, point.y) && !view.worldPosition({259, 196}, canvas),
+                "Picking must invert pan and zoom only inside the canvas");
         require(view.frame({100, 200, 200, 100}, canvas) && at(view.screenPosition({200, 250}, canvas), 580, 334),
                 "Framing must center the world bounds in the camera");
         const auto topLeft = view.screenPosition({100, 200}, canvas);

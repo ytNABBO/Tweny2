@@ -40,6 +40,9 @@ namespace Tweny2 {
             // Draw the map with its top-left corner at the transform's position.
             void drawTransformed(SDL_Renderer* renderer, const Transform2D& transform) const;
 
+            // Whether a local point is over a nonempty tile in any drawn layer.
+            bool hasDrawableTileAt(SDL_FPoint point) const;
+
             // Set the positive tile IDs that block movement. The default is ID 2.
             // CSV and snapshot loads keep this selection. Native maps supply their own solid IDs.
             // An empty list disables tile collisions.

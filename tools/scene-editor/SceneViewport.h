@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL2/SDL.h>
+#include <optional>
 
 namespace Tweny2SceneEditor {
     class SceneViewport {
@@ -10,6 +11,7 @@ namespace Tweny2SceneEditor {
         float zoom() const { return m_zoom; }
 
         SDL_FPoint screenPosition(SDL_FPoint world, SDL_Rect canvas) const;
+        std::optional<SDL_FPoint> worldPosition(SDL_Point screen, SDL_Rect canvas) const;
         bool zoomAt(SDL_Point pointer, float wheelSteps, SDL_Rect canvas);
         void pan(float screenX, float screenY);
         bool frame(SDL_FRect worldBounds, SDL_Rect canvas);
