@@ -77,7 +77,8 @@ namespace Tweny2SceneEditor {
         }
 
         void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
-                           const std::vector<SceneRow>& rows, std::size_t firstRow, SceneViewMode mode) {
+                           const std::vector<SceneRow>& rows, std::size_t firstRow, SceneViewMode mode,
+                           bool hasCopiedBranch) {
             const auto& panel = layout.hierarchy;
             const bool enabled = mode == SceneViewMode::Editing;
             const bool choosingParent = mode == SceneViewMode::ChoosingParent;
@@ -88,6 +89,9 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", enabled);
             drawButton(renderer, button(layout, SceneAction::Remove), "-",
                        enabled && document.selected().has_value());
+            drawButton(renderer, button(layout, SceneAction::CopyBranch), "COPY",
+                       enabled && document.selected().has_value());
+            drawButton(renderer, button(layout, SceneAction::PasteBranch), "PASTE", enabled && hasCopiedBranch);
             drawButton(renderer, button(layout, SceneAction::DuplicateBranch), "DUPLICATE BRANCH",
                        enabled && document.selected().has_value());
             drawButton(renderer, button(layout, SceneAction::MoveEarlier), "UP",
@@ -295,7 +299,8 @@ namespace Tweny2SceneEditor {
         const int rowsTop = WORKSPACE_Y + 104;
         const int hierarchyControlsY = WORKSPACE_Y + workspaceHeight - INSET - HIERARCHY_BUTTON_HEIGHT;
         const int duplicateY = hierarchyControlsY - 6 - HIERARCHY_BUTTON_HEIGHT;
-        layout.visibleRows = std::max(0, duplicateY - 8 - rowsTop) / layout.rowHeight;
+        const int clipboardY = duplicateY - 6 - HIERARCHY_BUTTON_HEIGHT;
+        layout.visibleRows = std::max(0, clipboardY - 8 - rowsTop) / layout.rowHeight;
         layout.rows = {hierarchyStart, rowsTop, layout.rootRow.w, layout.visibleRows * layout.rowHeight};
 
         int x = MARGIN;
@@ -318,6 +323,11 @@ namespace Tweny2SceneEditor {
         layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::AddSprite)] = {hierarchyStart + 84, actionsY, 96, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::Remove)] = {hierarchyStart + 186, actionsY, 22, HIERARCHY_BUTTON_HEIGHT};
+        const int clipboardButtonWidth = (layout.rootRow.w - 6) / 2;
+        layout.buttons[buttonIndex(SceneAction::CopyBranch)] = {hierarchyStart, clipboardY, clipboardButtonWidth,
+                                                                HIERARCHY_BUTTON_HEIGHT};
+        layout.buttons[buttonIndex(SceneAction::PasteBranch)] = {hierarchyStart + clipboardButtonWidth + 6,
+                                                                 clipboardY, clipboardButtonWidth, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::DuplicateBranch)] = {hierarchyStart, duplicateY, layout.rootRow.w,
                                                                      HIERARCHY_BUTTON_HEIGHT};
 
@@ -405,10 +415,10 @@ namespace Tweny2SceneEditor {
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
-                         float zoom, const SceneGridSettings& grid, std::string_view status) {
+                         float zoom, const SceneGridSettings& grid, bool hasCopiedBranch, std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
         drawToolbar(renderer, layout, document, mode);
-        drawHierarchy(renderer, layout, document, rows, firstRow, mode);
+        drawHierarchy(renderer, layout, document, rows, firstRow, mode, hasCopiedBranch);
         drawInspector(renderer, layout, document, mode == SceneViewMode::Editing);
         outline(renderer, layout.canvas, playing ? SPRITE : BORDER);
         if (anchor) {

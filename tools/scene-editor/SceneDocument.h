@@ -26,6 +26,12 @@ namespace Tweny2SceneEditor {
         // Save a new scene with the selected branch's root at the origin.
         bool saveSelectedBranch(const std::filesystem::path& path, std::string& error) const;
 
+        // Copy the authored subtree with its original local transforms.
+        std::optional<Tweny2::Scene2DAsset> copySelectedBranch() const;
+
+        // Append a copy under the selected parent or scene root and select its root.
+        bool pasteBranch(const Tweny2::Scene2DAsset& branch, std::string& error);
+
         bool addNode(Tweny2::Scene2DNodeData node, std::string& error);
         bool editSelected(Tweny2::Scene2DNodeData node, std::string& error);
 
@@ -53,6 +59,7 @@ namespace Tweny2SceneEditor {
         Revision& current() { return m_history[m_position]; }
         const Revision& current() const { return m_history[m_position]; }
 
+        bool insertBranch(Tweny2::Scene2DAsset branch, std::size_t insertion, std::string& error);
         void reset(Tweny2::Scene2DAsset next, std::filesystem::path path);
         void record(Tweny2::Scene2DAsset next, std::optional<std::size_t> selection);
 

@@ -677,6 +677,101 @@ namespace {
                 "One redo must restore the entire copy and its selection");
     }
 
+    void testSceneBranchClipboard() {
+        const auto project = fs::path("branch clipboard project");
+        const auto source = project / "workshop" / "source.tweny2scene";
+        const auto destination = project / "gallery" / "levels" / "destination.tweny2scene";
+        const auto linked = source.parent_path() / "light.tweny2scene";
+        const auto linkedTarget = linked.parent_path() / "light settings.tweny2scene";
+        fs::create_directories(source.parent_path());
+        fs::create_directories(destination.parent_path());
+        std::ofstream(linkedTarget) << "TWENY2_SCENE 1\nnode -1 \"Settings\" 0 0 0 1 1\n";
+        std::ofstream(linked) << "TWENY2_SCENE 4\n"
+            << "scene_instance -1 \"Light\" 4 5 0 1 1 \"light settings.tweny2scene\"\n";
+        std::ofstream(source) << "TWENY2_SCENE 4\n"
+            << "node -1 \"Workshop\" 31 44 14 0.75 1\n"
+            << "node 0 \"Display\" 9 -10 70 -2 0\n"
+            << "node -1 \"Unrelated\" 0 0 0 1 1\n"
+            << "animated_sprite 1 \"Front\" 6 8 0 1 1 \"../../scene-sprite.bmp\" 1 2 0 0 4 4 2 0.125\n"
+            << "node 2 \"Unrelated child\" 0 0 0 1 1\n"
+            << "scene_instance 1 \"Lamp\" 4 5 0 1 1 \"light.tweny2scene\"\n"
+            << "node 3 \"Hinge\" 3 2 45 2 0\n"
+            << "tilemap 1 \"Map\" 0 0 0 1 1 \"../../tilemap project/maps/room map.tweny2map\"\n";
+        std::ofstream(destination) << "TWENY2_SCENE 1\n"
+            << "node -1 \"Gallery\" 12 -5 30 3 1\n"
+            << "node 0 \"Display\" 0 0 0 1 1\n"
+            << "node 0 \"Shelf\" 0 0 0 1 1\n";
+
+        Tweny2SceneEditor::SceneDocument document;
+        std::string error;
+        require(document.open(source, error) && !document.copySelectedBranch(),
+                "The scene root should have no branch to copy");
+        const auto sourceRoot = nodeIndex(document, "Display", 0);
+        const auto sourceFront = nodeIndex(document, "Front", static_cast<int>(sourceRoot));
+        const auto sourceHinge = nodeIndex(document, "Hinge", static_cast<int>(sourceFront));
+        document.select(sourceHinge);
+        auto hinge = document.asset().nodes[sourceHinge];
+        hinge.transform.scale = 3;
+        require(document.editSelected(hinge, error), "Expected an unsaved change to the source branch");
+        document.select(sourceRoot);
+        const auto clipboard = document.copySelectedBranch();
+        require(clipboard && clipboard->nodes.size() == 5 && clipboard->nodes.front().parent == -1 &&
+                document.selected() == sourceRoot && document.dirty() && document.canUndo(),
+                "Copy must capture only the authored branch without altering the source document");
+
+        require(document.open(destination, error), "Expected to open the destination scene");
+        const auto parent = nodeIndex(document, "Gallery", -1);
+        document.select(parent);
+        auto multipleRoots = *clipboard;
+        multipleRoots.nodes[1].parent = -1;
+        require(!document.pasteBranch(multipleRoots, error) && !error.empty() && !document.dirty() &&
+                !document.canUndo() && document.selected() == parent && document.asset().nodes.size() == 3,
+                "A clipboard branch with multiple roots must be rejected before insertion");
+        require(document.pasteBranch(*clipboard, error), "Expected to paste into a different scene");
+        const auto root = nodeIndex(document, "Display 2", static_cast<int>(parent));
+        const auto& nodes = document.asset().nodes;
+        require(document.selected() == root && root > nodeIndex(document, "Shelf", static_cast<int>(parent)) &&
+                nodes.size() == 8 && document.dirty() && document.asset().validate(error),
+                "Paste must select a uniquely named branch after the destination parent's existing children");
+        require(at(nodes[root].transform.position, 9, -10) && nodes[root].transform.rotation == 70 &&
+                nodes[root].transform.scale == -2 && !nodes[root].visible,
+                "Pasting below another parent must preserve the branch's local transform and visibility");
+        const auto front = nodeIndex(document, "Front", static_cast<int>(root));
+        const auto lamp = nodeIndex(document, "Lamp", static_cast<int>(root));
+        const auto map = nodeIndex(document, "Map", static_cast<int>(root));
+        const auto& pastedHinge = nodes[nodeIndex(document, "Hinge", static_cast<int>(front))];
+        require(front < lamp && lamp < map && at(pastedHinge.transform.position, 3, 2) &&
+                pastedHinge.transform.scale == 3 && !pastedHinge.visible,
+                "Paste must keep sibling draw order and the latest unsaved descendant transforms");
+        require(nodes[front].sprite && nodes[front].sprite->texturePath == fs::canonical("scene-sprite.bmp") &&
+                nodes[front].sprite->animation && nodes[front].sprite->animation->frameCount == 2 &&
+                nodes[lamp].scenePath == fs::canonical(linked) &&
+                nodes[map].tilemapPath == fs::canonical("tilemap project/maps/room map.tweny2map"),
+                "Paste must retain sprite, linked scene, and tilemap references from the source directory");
+
+        require(document.undo() && !document.dirty() && !document.canUndo() &&
+                document.selected() == parent && document.asset().nodes.size() == 3,
+                "One undo must remove the pasted branch and select the parent again");
+        require(document.redo() && document.selected() == root && document.asset().nodes.size() == 8,
+                "One redo must restore the pasted branch and its selection");
+        require(document.save(destination, Tweny2::AssetSaveMode::Replace, error),
+                "Expected to save the destination with the pasted branch");
+        const auto saved = readText(destination);
+        require(saved.find("\"../../workshop/light.tweny2scene\"") != std::string::npos &&
+                saved.find("\"../../../scene-sprite.bmp\"") != std::string::npos &&
+                saved.find("\"../../../tilemap project/maps/room map.tweny2map\"") != std::string::npos,
+                "Saving must write pasted asset references relative to the destination");
+        require(document.open(destination, error) && document.pasteBranch(*clipboard, error) &&
+                document.selected() == nodeIndex(document, "Display", -1),
+                "The clipboard must remain reusable, with names unique among destination siblings");
+
+        require(document.open(linkedTarget, error), "Expected to open the branch's nested linked source");
+        document.select(0);
+        require(!document.pasteBranch(*clipboard, error) && !error.empty() && !document.dirty() &&
+                !document.canUndo() && document.selected() == 0 && document.asset().nodes.size() == 1,
+                "Pasting a branch that links back to the destination must leave the document and history intact");
+    }
+
     void testSaveSceneBranch(SDL_Renderer* renderer) {
         const auto project = fs::path("branch export project");
         const auto source = project / "levels" / "rooftop.tweny2scene";
@@ -836,6 +931,7 @@ int main() {
         testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
         testDuplicateSceneBranch();
+        testSceneBranchClipboard();
         testSaveSceneBranch(renderer.get());
         testSceneViewport();
         testSceneGrid();

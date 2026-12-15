@@ -75,6 +75,8 @@ Use **Up** and **Down** in the **Hierarchy** to change where a branch draws amon
 
 Choose **Duplicate Branch** in the hierarchy or press **Ctrl+D** to copy the selected node and its descendants. The copy uses the same transforms and asset links, draws immediately after the source branch, and becomes selected. Drag the copy's teal handle to move the whole branch.
 
+Choose **Copy** or press **Ctrl+C** to copy the selected branch. The editor keeps it as you open or create another scene in the same window. Select the destination parent or **Scene root**, then choose **Paste** or press **Ctrl+V**. The pasted branch keeps its local transforms and asset references, draws after the parent's existing children, and becomes selected. Each paste is one undoable edit.
+
 Select a visible tilemap and choose **Play** or press **F5** to test movement through it in the assembled scene, including unsaved scene edits. The player starts at the map's `Player spawn` marker if it is walkable, or near the center on a walkable tile. Move with **WASD** or the arrow keys. The camera follows the player, and the selected map supplies the boundaries and solid layers. Press **Escape**, **F5**, or **Stop** to return to the editor view.
 
 Choose **+ Scene** or press **Ctrl+I** to place a linked `.tweny2scene` under the selected parent. Transform and arrange each instance in the host scene. Use **Edit Scene** in the inspector to change its source path. To change the shared contents, open the source scene, edit and save it, then press **R** in the host editor to refresh the instances while keeping your host edits. Keep the source files with the project when you move it.

@@ -255,15 +255,47 @@ namespace Tweny2SceneEditor {
     }
 
     bool SceneDocument::saveSelectedBranch(const fs::path& path, std::string& error) const {
-        const auto index = selected();
-        if (!index) {
+        auto branch = copySelectedBranch();
+        if (!branch) {
             error = "Select a node in the hierarchy to save its branch.";
             return false;
         }
 
-        auto branch = copyBranch(asset().nodes, *index);
-        branch.nodes.front().transform = {};
-        return branch.save(path, error, Tweny2::AssetSaveMode::CreateNew);
+        branch->nodes.front().transform = {};
+        return branch->save(path, error, Tweny2::AssetSaveMode::CreateNew);
+    }
+
+    std::optional<Tweny2::Scene2DAsset> SceneDocument::copySelectedBranch() const {
+        const auto index = selected();
+        if (!index) {
+            return std::nullopt;
+        }
+        return copyBranch(asset().nodes, *index);
+    }
+
+    bool SceneDocument::pasteBranch(const Tweny2::Scene2DAsset& branch, std::string& error) {
+        if (branch.nodes.empty() || branch.nodes.front().parent != -1 ||
+            std::any_of(std::next(branch.nodes.begin()), branch.nodes.end(), [](const auto& node) {
+                return node.parent < 0;
+            })) {
+            error = "A pasted branch must contain exactly one root.";
+            return false;
+        }
+        if (!branch.validate(error)) {
+            return false;
+        }
+
+        const auto parent = selected();
+        if (parent && *parent > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            error = "The selected parent is outside the scene format's index range.";
+            return false;
+        }
+
+        auto pasted = branch;
+        auto& root = pasted.nodes.front();
+        root.parent = parent ? static_cast<int>(*parent) : -1;
+        root.name = availableName(asset(), root.parent, root.name);
+        return insertBranch(std::move(pasted), asset().nodes.size(), error);
     }
 
     bool SceneDocument::addNode(Tweny2::Scene2DNodeData node, std::string& error) {
@@ -320,7 +352,10 @@ namespace Tweny2SceneEditor {
         auto branch = copyBranch(asset().nodes, *index);
         branch.nodes.front().parent = source.parent;
         branch.nodes.front().name = availableName(asset(), source.parent, source.name + " Copy");
-        const auto insertion = *index + 1;
+        return insertBranch(std::move(branch), *index + 1, error);
+    }
+
+    bool SceneDocument::insertBranch(Tweny2::Scene2DAsset branch, std::size_t insertion, std::string& error) {
         const bool hasSceneLink = std::any_of(branch.nodes.begin(), branch.nodes.end(), [](const auto& node) {
             return node.scenePath.has_value();
         });
@@ -330,13 +365,13 @@ namespace Tweny2SceneEditor {
         const auto shiftParent = [&](int& parent, std::size_t offset) {
             constexpr auto maxIndex = static_cast<std::size_t>(std::numeric_limits<int>::max());
             if (offset > maxIndex - static_cast<std::size_t>(parent)) {
-                error = "The duplicated scene hierarchy is outside the scene format's index range.";
+                error = "The scene hierarchy is outside the scene format's index range.";
                 return false;
             }
             parent += static_cast<int>(offset);
             return true;
         };
-        // Make space after the source without changing the order of the existing records.
+        // Keep existing records in order and adjust indices that follow the insertion.
         for (auto node = insertAt; node != next.nodes.end(); ++node) {
             if (node->parent >= 0 && static_cast<std::size_t>(node->parent) >= insertion &&
                 !shiftParent(node->parent, branch.nodes.size())) {

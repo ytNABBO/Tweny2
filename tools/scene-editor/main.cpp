@@ -313,7 +313,7 @@ namespace {
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
                             m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(),
-                            m_grid, m_status);
+                            m_grid, m_copiedBranch.has_value(), m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -697,6 +697,27 @@ namespace {
                 case SceneAction::Save: saveScene(); break;
                 case SceneAction::SaveAs: openSaveAs(); break;
                 case SceneAction::SaveBranch: openSaveBranch(); break;
+                case SceneAction::CopyBranch:
+                    if (auto branch = m_document.copySelectedBranch()) {
+                        m_copiedBranch = std::move(branch);
+                        m_status = "Branch copied.";
+                    } else {
+                        m_status = "Select a node to copy its branch.";
+                    }
+                    break;
+                case SceneAction::PasteBranch: {
+                    if (!m_copiedBranch) {
+                        m_status = "Copy a branch before pasting.";
+                        break;
+                    }
+                    std::string error;
+                    if (m_document.pasteBranch(*m_copiedBranch, error)) {
+                        refresh("Branch pasted.");
+                    } else {
+                        m_status = std::move(error);
+                    }
+                    break;
+                }
                 case SceneAction::ToggleGrid: m_grid.visible = !m_grid.visible; break;
                 case SceneAction::ToggleSnap: m_grid.snapping = !m_grid.snapping; break;
                 case SceneAction::GridSpacing: {
@@ -987,6 +1008,8 @@ namespace {
                     case SDLK_s: action(shift ? SceneAction::SaveAs : SceneAction::Save); break;
                     case SDLK_e: action(SceneAction::SaveBranch); break;
                     case SDLK_d: action(SceneAction::DuplicateBranch); break;
+                    case SDLK_c: action(SceneAction::CopyBranch); break;
+                    case SDLK_v: action(SceneAction::PasteBranch); break;
                     case SDLK_m: action(SceneAction::AddTilemap); break;
                     case SDLK_i: action(SceneAction::AddScene); break;
                     case SDLK_z: action(shift ? SceneAction::Redo : SceneAction::Undo); break;
@@ -1098,6 +1121,7 @@ namespace {
         Tweny2::AssetManager m_assets;
         std::unique_ptr<Tweny2::Scene2D> m_preview;
         SceneDocument m_document;
+        std::optional<Tweny2::Scene2DAsset> m_copiedBranch;
         EditorDialog m_dialog;
         SceneLayout m_layout{};
         std::vector<SceneRow> m_rows;
