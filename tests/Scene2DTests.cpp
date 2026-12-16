@@ -1071,6 +1071,67 @@ namespace {
         require(!invalid.rotation(false) && !sceneRotationHit({pivot.x, std::numeric_limits<float>::infinity()}, right, canvas),
                 "The rotation gesture must reject nonfinite angles and hit positions");
     }
+
+    void testSceneScaleDrag() {
+        using Tweny2SceneEditor::SceneScaleDrag;
+        using Tweny2SceneEditor::sceneScaleHandle;
+        using Tweny2SceneEditor::sceneScaleHit;
+        const SDL_Rect canvas{200, 100, 400, 300};
+        const SDL_FPoint pivot{300, 200};
+        const auto right = sceneScaleHandle(pivot, canvas);
+        const auto left = sceneScaleHandle({549, 200}, canvas);
+        require(right && at(*right, 344, 200) && left && at(*left, 505, 200),
+                "The grip should be 44 pixels from the pivot and flip left to fit the canvas");
+        require(!sceneScaleHandle({300, 106}, canvas) && !sceneScaleHandle({199, 200}, canvas) &&
+                !sceneScaleHandle({235, 200}, {200, 100, 70, 300}),
+                "The grip and pivot must fit inside the canvas");
+        require(sceneScaleHit(*right, {350, 206}) && !sceneScaleHit(*right, {353, 200}) &&
+                !sceneScaleHit(*right, {300, 200}),
+                "The square grip should be easy to grab and leave the pivot free");
+
+        SceneScaleDrag grow(pivot, *right, {347, 198}, 1.25f);
+        require(grow.scale(false) == 1.25f && grow.scale(true) == 1.25f,
+                "Grabbing away from the center of the grip should preserve the original scale");
+        grow.move({347, 350});
+        require(grow.scale(false) == 1.25f, "Vertical pointer movement must leave the scale unchanged");
+        grow.move({391, 200});
+        require(grow.scale(false) == 2.5f, "Dragging the grip outward by 44 pixels must double the scale");
+        grow.move({357, 200});
+        const auto snapped = grow.scale(true);
+        require(snapped && std::abs(*snapped - 1.55f) < 0.0001f,
+                "Snap must round the scale change to a tenth relative to the original magnitude");
+        grow.move({297, 200});
+        require(grow.scale(false) == 0.0f, "Dragging through the pivot must clamp to zero");
+        grow.move({347, 200});
+        require(grow.scale(false) == 1.25f, "Extending the same drag must recover from the zero clamp");
+
+        SceneScaleDrag negative({549, 200}, *left, {505, 200}, -2.0f);
+        negative.move({461, 200});
+        require(negative.scale(false) == -4.0f, "Dragging a left grip outward must increase the negative magnitude");
+        negative.move({549, 200});
+        const auto negativeZero = negative.scale(false);
+        require(negativeZero && *negativeZero == 0.0f && std::signbit(*negativeZero),
+                "Shrinking a negative scale to zero should preserve its sign");
+        SceneScaleDrag regrow({549, 200}, *left, {505, 200}, *negativeZero);
+        regrow.move({461, 200});
+        require(regrow.scale(false) == -1.0f, "A new gesture must be able to restore a signed zero scale");
+
+        SceneScaleDrag clamped(pivot, *right, {344, 200}, 0.13f);
+        clamped.move({300, 200});
+        require(clamped.scale(true) == 0.0f, "Reaching the pivot must clamp to zero while snapping");
+        const SDL_FPoint fractionalPivot{470.03f, 200.5f};
+        const auto fractionalHandle = sceneScaleHandle(fractionalPivot, canvas);
+        require(fractionalHandle.has_value(), "The grip must support fractional viewport positions");
+        SceneScaleDrag fractional(fractionalPivot, *fractionalHandle, {514, 201}, 1.0f);
+        fractional.move({470, 201});
+        require(fractional.scale(false) == 0.0f, "A 44-pixel drag must clamp at fractional viewport positions");
+
+        SceneScaleDrag overflow(pivot, *right, {344, 200}, std::numeric_limits<float>::max());
+        overflow.move({388, 200});
+        require(!overflow.scale(false) &&
+                !sceneScaleHandle({pivot.x, std::numeric_limits<float>::infinity()}, canvas),
+                "Scale gestures must reject values outside the finite float range");
+    }
 }
 
 int main() {
@@ -1103,6 +1164,7 @@ int main() {
         testSceneViewport();
         testSceneGrid();
         testSceneRotationDrag();
+        testSceneScaleDrag();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;

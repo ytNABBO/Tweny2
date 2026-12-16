@@ -16,10 +16,11 @@ namespace Tweny2SceneEditor {
     enum class SceneAction {
         New, Open, Save, SaveAs, Undo, Redo, AddNode, AddSprite, AddTilemap, Remove, Transform, EditAsset,
         ToggleVisible, MoveEarlier, MoveLater, Reparent, Play, AddScene, SaveBranch, DuplicateBranch,
-        ToggleGrid, GridSpacing, ToggleSnap, CopyBranch, PasteBranch, Find, Rotate, Count
+        ToggleGrid, GridSpacing, ToggleSnap, CopyBranch, PasteBranch, Find, Rotate, Scale, Count
     };
 
     enum class SceneViewMode { Editing, ChoosingParent, Playing };
+    enum class SceneTransformTool { Move, Rotate, Scale };
 
     struct SceneLayout {
         int width = 0;
@@ -47,9 +48,9 @@ namespace Tweny2SceneEditor {
         bool selectAll = false;
     };
 
-    struct SceneRotationView {
-        bool enabled = false;
-        std::optional<float> previewAngle;
+    struct SceneTransformView {
+        SceneTransformTool tool = SceneTransformTool::Move;
+        std::optional<float> previewValue;
     };
 
     SceneLayout makeSceneLayout(int width, int height, bool searchOpen = false);
@@ -61,5 +62,5 @@ namespace Tweny2SceneEditor {
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
                          float zoom, const SceneGridSettings& grid, bool hasCopiedBranch,
-                         std::optional<SceneSearchView> search, SceneRotationView rotation, std::string_view status);
+                         std::optional<SceneSearchView> search, SceneTransformView transform, std::string_view status);
 }

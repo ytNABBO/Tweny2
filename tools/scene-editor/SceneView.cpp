@@ -243,17 +243,21 @@ namespace Tweny2SceneEditor {
         }
 
         void drawInspector(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
-                           bool enabled, const SceneRotationView& rotation) {
+                           bool enabled, const SceneTransformView& transformView) {
             const auto& panel = layout.inspector;
             fill(renderer, panel, PANEL);
             outline(renderer, panel, BORDER);
             const int x = panel.x + INSET;
             const int width = panel.w - 2 * INSET;
-            drawText(renderer, "INSPECTOR", x, panel.y + 13, 2, TEXT, width);
+            const auto& scaleButton = button(layout, SceneAction::Scale);
+            drawText(renderer, "INSPECTOR", x, panel.y + 16, 1, TEXT, scaleButton.x - x);
             fill(renderer, {x, panel.y + 35, width, 1}, BORDER);
             const auto selected = document.selected();
+            const bool toolsEnabled = enabled && selected.has_value();
+            drawButton(renderer, scaleButton, "SCALE",
+                       toolsEnabled, toolsEnabled && transformView.tool == SceneTransformTool::Scale);
             drawButton(renderer, button(layout, SceneAction::Rotate), "ROTATE",
-                       enabled && selected.has_value(), enabled && selected.has_value() && rotation.enabled);
+                       toolsEnabled, toolsEnabled && transformView.tool == SceneTransformTool::Rotate);
             if (!selected) {
                 drawText(renderer, "Select a node", x, panel.y + 53, 2, MUTED, width);
                 return;
@@ -261,6 +265,10 @@ namespace Tweny2SceneEditor {
 
             const auto& node = document.asset().nodes[*selected];
             const auto& transform = node.transform;
+            const float rotation = transformView.tool == SceneTransformTool::Rotate
+                ? transformView.previewValue.value_or(transform.rotation) : transform.rotation;
+            const float scale = transformView.tool == SceneTransformTool::Scale
+                ? transformView.previewValue.value_or(transform.scale) : transform.scale;
             drawText(renderer, node.scenePath ? "LINKED SCENE" : node.tilemapPath ? "TILEMAP" : node.sprite ? "SPRITE" : "NODE",
                      x, panel.y + 47, 1, node.scenePath ? LINKED_SCENE : node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT,
                      width);
@@ -268,9 +276,8 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::Transform), "EDIT TRANSFORM", enabled);
 
             drawProperty(renderer, x, panel.y + 146, width, "LOCAL POSITION X, Y", coordinates(transform.position));
-            drawProperty(renderer, x, panel.y + 184, width / 2, "ROTATION (DEG)",
-                         number(rotation.previewAngle.value_or(transform.rotation)));
-            drawProperty(renderer, x + width / 2, panel.y + 184, width / 2, "SCALE", number(transform.scale));
+            drawProperty(renderer, x, panel.y + 184, width / 2, "ROTATION (DEG)", number(rotation));
+            drawProperty(renderer, x + width / 2, panel.y + 184, width / 2, "SCALE", number(scale));
 
             drawText(renderer, node.visible ? "Visible" : "Hidden", x, panel.y + 235, 2, TEXT, width - 94);
             drawButton(renderer, button(layout, SceneAction::ToggleVisible), node.visible ? "HIDE" : "SHOW", enabled);
@@ -334,13 +341,30 @@ namespace Tweny2SceneEditor {
             SDL_RenderDrawLinesF(renderer, points.data(), static_cast<int>(points.size()));
         }
 
-        void drawCanvasHandles(SDL_Renderer* renderer, const SDL_Rect& canvas, SDL_FPoint anchor, bool rotate) {
+        void drawScaleHandle(SDL_Renderer* renderer, SDL_FPoint anchor, SDL_FPoint position) {
+            const int x = static_cast<int>(std::lround(position.x));
+            const int y = static_cast<int>(std::lround(position.y));
+            constexpr int radius = SCENE_SCALE_HANDLE_RADIUS;
+            const SDL_Rect handle{x - radius, y - radius, 2 * radius + 1, 2 * radius + 1};
+            SDL_SetRenderDrawColor(renderer, ACCENT.r, ACCENT.g, ACCENT.b, ACCENT.a);
+            SDL_RenderDrawLineF(renderer, anchor.x, anchor.y, position.x, position.y);
+            fill(renderer, handle, WORKSPACE);
+            outline(renderer, handle, ACCENT);
+            fill(renderer, {x - 2, y - 2, 5, 5}, ACCENT);
+        }
+
+        void drawCanvasHandles(SDL_Renderer* renderer, const SDL_Rect& canvas, SDL_FPoint anchor,
+                               SceneTransformTool tool) {
             const int x = static_cast<int>(std::lround(anchor.x));
             const int y = static_cast<int>(std::lround(anchor.y));
             SDL_Rect inset{canvas.x + 1, canvas.y + 1, std::max(0, canvas.w - 2), std::max(0, canvas.h - 2)};
             SDL_RenderSetClipRect(renderer, &inset);
-            if (rotate) {
+            if (tool == SceneTransformTool::Rotate) {
                 drawRotationRing(renderer, anchor);
+            } else if (tool == SceneTransformTool::Scale) {
+                if (const auto handle = sceneScaleHandle(anchor, canvas)) {
+                    drawScaleHandle(renderer, anchor, *handle);
+                }
             }
             const SDL_Rect handle{x - HANDLE_RADIUS, y - HANDLE_RADIUS, 2 * HANDLE_RADIUS + 1, 2 * HANDLE_RADIUS + 1};
             fill(renderer, handle, WORKSPACE);
@@ -352,7 +376,7 @@ namespace Tweny2SceneEditor {
 
         void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status,
                         SceneViewMode mode, bool animationsPaused, float zoom, const SceneGridSettings& grid,
-                        bool rotate) {
+                        SceneTransformTool tool) {
             const int y = layout.height - FOOTER_HEIGHT + 10;
             fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
             fill(renderer, {0, y, layout.width, 1}, BORDER);
@@ -373,9 +397,17 @@ namespace Tweny2SceneEditor {
             const auto zoomLabel = std::to_string(std::lround(zoom * 100.0f)) + "%";
             const int labelWidth = Tweny2Editor::Ui::textWidth(zoomLabel, 2);
             const int labelX = layout.width - MARGIN - labelWidth;
-            const auto hint = rotate ? "Drag ring to rotate   Shift snaps by 15 degrees   Esc cancels" :
-                              animationsPaused ? "Wheel zoom   Middle drag pan   F frame   Home reset   Space resume" :
-                                                 "Wheel zoom   Middle drag pan   F frame   Home reset   Space pause";
+            auto hint = animationsPaused ? "Wheel zoom   Middle drag pan   F frame   Home reset   Space resume" :
+                                           "Wheel zoom   Middle drag pan   F frame   Home reset   Space pause";
+            switch (tool) {
+                case SceneTransformTool::Move: break;
+                case SceneTransformTool::Rotate:
+                    hint = "Drag ring to rotate   Shift snaps by 15 degrees   Esc cancels";
+                    break;
+                case SceneTransformTool::Scale:
+                    hint = "Drag square to scale   Shift snaps by 0.1   Esc cancels";
+                    break;
+            }
             drawText(renderer, hint, MARGIN, y + 28, 2, MUTED, labelX - 2 * MARGIN);
             drawText(renderer, zoomLabel, labelX, y + 28, 2, TEXT, labelWidth);
         }
@@ -445,8 +477,10 @@ namespace Tweny2SceneEditor {
         const int inspectorX = layout.inspector.x + INSET;
         const int inspectorWidth = INSPECTOR_WIDTH - 2 * INSET;
         const int rotateWidth = 82;
-        layout.buttons[buttonIndex(SceneAction::Rotate)] = {inspectorX + inspectorWidth - rotateWidth,
-                                                             WORKSPACE_Y + 6, rotateWidth, 26};
+        const int rotateX = inspectorX + inspectorWidth - rotateWidth;
+        const int scaleWidth = 70;
+        layout.buttons[buttonIndex(SceneAction::Scale)] = {rotateX - 6 - scaleWidth, WORKSPACE_Y + 6, scaleWidth, 26};
+        layout.buttons[buttonIndex(SceneAction::Rotate)] = {rotateX, WORKSPACE_Y + 6, rotateWidth, 26};
         layout.buttons[buttonIndex(SceneAction::Transform)] = {inspectorX, WORKSPACE_Y + 98, inspectorWidth, 30};
         layout.buttons[buttonIndex(SceneAction::ToggleVisible)] = {inspectorX + inspectorWidth - 80,
                                                                   WORKSPACE_Y + 227, 80, 30};
@@ -495,18 +529,18 @@ namespace Tweny2SceneEditor {
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
                          float zoom, const SceneGridSettings& grid, bool hasCopiedBranch,
-                         std::optional<SceneSearchView> search, SceneRotationView rotation, std::string_view status) {
+                         std::optional<SceneSearchView> search, SceneTransformView transform, std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
         const bool editing = mode == SceneViewMode::Editing;
         const bool visibleAnchor = anchor && canvasContainsAnchor(layout.canvas, *anchor);
-        const bool rotate = visibleAnchor && editing && rotation.enabled;
+        const auto tool = visibleAnchor && editing ? transform.tool : SceneTransformTool::Move;
         drawToolbar(renderer, layout, document, mode);
         drawHierarchy(renderer, layout, document, rows, firstRow, mode, hasCopiedBranch, search);
-        drawInspector(renderer, layout, document, editing, rotation);
+        drawInspector(renderer, layout, document, editing, transform);
         outline(renderer, layout.canvas, playing ? SPRITE : BORDER);
         if (visibleAnchor) {
-            drawCanvasHandles(renderer, layout.canvas, *anchor, rotate);
+            drawCanvasHandles(renderer, layout.canvas, *anchor, tool);
         }
-        drawFooter(renderer, layout, status, mode, animationsPaused, zoom, grid, rotate);
+        drawFooter(renderer, layout, status, mode, animationsPaused, zoom, grid, tool);
     }
 }

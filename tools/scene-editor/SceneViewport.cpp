@@ -15,9 +15,19 @@ namespace Tweny2SceneEditor {
         constexpr double ROTATION_DEAD_ZONE = 8.0;
         constexpr double ROTATION_SNAP_STEP = 15.0;
         constexpr double DEGREES_PER_RADIAN = 57.29577951308232;
+        constexpr double SCALE_HANDLE_DISTANCE = 44.0;
+        constexpr double SCALE_HIT_TOLERANCE = 2.0;
+        constexpr double SCALE_SNAP_STEP = 0.1;
 
         bool visibleCanvas(SDL_Rect canvas) {
             return canvas.w > 0 && canvas.h > 0;
+        }
+
+        bool containsCanvasPoint(SDL_Rect canvas, double x, double y, int inset = 0) {
+            x -= canvas.x;
+            y -= canvas.y;
+            return x >= inset && x < static_cast<double>(canvas.w) - inset &&
+                   y >= inset && y < static_cast<double>(canvas.h) - inset;
         }
 
         bool storePoint(double x, double y, SDL_FPoint& point) {
@@ -45,12 +55,7 @@ namespace Tweny2SceneEditor {
     }
 
     bool sceneRotationHit(SDL_FPoint pivot, SDL_Point pointer, SDL_Rect canvas) {
-        const auto inside = [canvas](double x, double y) {
-            x -= canvas.x;
-            y -= canvas.y;
-            return x >= 0.0 && x < canvas.w && y >= 0.0 && y < canvas.h;
-        };
-        if (!inside(pivot.x, pivot.y) || !inside(pointer.x, pointer.y)) {
+        if (!containsCanvasPoint(canvas, pivot.x, pivot.y) || !containsCanvasPoint(canvas, pointer.x, pointer.y)) {
             return false;
         }
         const double radius = std::hypot(static_cast<double>(pointer.x) - pivot.x,
@@ -77,6 +82,57 @@ namespace Tweny2SceneEditor {
             return std::nullopt;
         }
         return delta == 0.0 ? m_initialRotation : static_cast<float>(result);
+    }
+
+    std::optional<SDL_FPoint> sceneScaleHandle(SDL_FPoint pivot, SDL_Rect canvas) {
+        if (!containsCanvasPoint(canvas, pivot.x, pivot.y)) {
+            return std::nullopt;
+        }
+
+        constexpr int inset = SCENE_SCALE_HANDLE_RADIUS + 1;
+        for (const double offset : {SCALE_HANDLE_DISTANCE, -SCALE_HANDLE_DISTANCE}) {
+            const SDL_FPoint handle{static_cast<float>(pivot.x + offset), pivot.y};
+            if (containsCanvasPoint(canvas, std::round(handle.x), std::round(handle.y), inset)) {
+                return handle;
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool sceneScaleHit(SDL_FPoint handle, SDL_Point pointer) {
+        constexpr double reach = SCENE_SCALE_HANDLE_RADIUS + SCALE_HIT_TOLERANCE;
+        return std::abs(static_cast<double>(pointer.x) - std::round(handle.x)) <= reach &&
+               std::abs(static_cast<double>(pointer.y) - std::round(handle.y)) <= reach;
+    }
+
+    SceneScaleDrag::SceneScaleDrag(SDL_FPoint pivot, SDL_FPoint handle, SDL_Point pointer, float initialScale)
+        : m_startX(pointer.x), m_pointerX(pointer.x), m_initialScale(initialScale) {
+        const double offset = static_cast<double>(handle.x) - pivot.x;
+        if (std::isfinite(offset) && offset != 0.0 && std::isfinite(pivot.y) && std::isfinite(handle.y)) {
+            m_direction = std::copysign(1.0, offset);
+        }
+    }
+
+    void SceneScaleDrag::move(SDL_Point pointer) {
+        m_pointerX = pointer.x;
+    }
+
+    std::optional<float> SceneScaleDrag::scale(bool snap) const {
+        if (!std::isfinite(m_initialScale) || m_direction == 0.0) {
+            return std::nullopt;
+        }
+
+        const double initialMagnitude = std::abs(static_cast<double>(m_initialScale));
+        const double fraction = (static_cast<double>(m_pointerX) - m_startX) * m_direction / SCALE_HANDLE_DISTANCE;
+        const double delta = fraction * (initialMagnitude == 0.0 ? 1.0 : initialMagnitude);
+        // Reaching the pivot clamps to zero even if a snapped step would leave a little scale.
+        const double snappedDelta = snap ? std::round(delta / SCALE_SNAP_STEP) * SCALE_SNAP_STEP : delta;
+        const double magnitude = initialMagnitude + delta <= 0.0
+            ? 0.0 : std::max(0.0, initialMagnitude + snappedDelta);
+        if (!(magnitude <= std::numeric_limits<float>::max())) {
+            return std::nullopt;
+        }
+        return std::copysign(static_cast<float>(magnitude), m_initialScale);
     }
 
     std::optional<SDL_FPoint> snapGridDelta(SDL_FPoint origin, SDL_FPoint worldDelta, int spacing) {

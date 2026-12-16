@@ -5,8 +5,11 @@
 
 namespace Tweny2SceneEditor {
     inline constexpr int SCENE_ROTATION_RADIUS = 44;
+    inline constexpr int SCENE_SCALE_HANDLE_RADIUS = 6;
 
     bool sceneRotationHit(SDL_FPoint pivot, SDL_Point pointer, SDL_Rect canvas);
+    std::optional<SDL_FPoint> sceneScaleHandle(SDL_FPoint pivot, SDL_Rect canvas);
+    bool sceneScaleHit(SDL_FPoint handle, SDL_Point pointer);
 
     class SceneRotationDrag {
     public:
@@ -19,6 +22,19 @@ namespace Tweny2SceneEditor {
         float m_initialRotation;
         std::optional<double> m_previousAngle;
         double m_delta = 0.0;
+    };
+
+    class SceneScaleDrag {
+    public:
+        SceneScaleDrag(SDL_FPoint pivot, SDL_FPoint handle, SDL_Point pointer, float initialScale);
+        void move(SDL_Point pointer);
+        std::optional<float> scale(bool snap) const;
+
+    private:
+        int m_startX;
+        int m_pointerX;
+        float m_initialScale;
+        double m_direction = 0.0;
     };
 
     struct SceneGridLines {

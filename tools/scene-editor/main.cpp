@@ -24,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -139,10 +140,10 @@ namespace {
             SDL_FPoint worldDelta{};
         };
 
-        struct RotationEdit {
+        struct CanvasTransformDrag {
             Tweny2::Node2D* node;
-            float initial;
-            SceneRotationDrag drag;
+            Tweny2::Transform2D initial;
+            std::variant<SceneRotationDrag, SceneScaleDrag> gesture;
         };
 
         std::string_view searchQuery() const {
@@ -442,11 +443,15 @@ namespace {
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
             const auto search = m_searchQuery
                 ? std::optional{SceneSearchView{searchQuery(), m_searchFocused, m_searchSelectAll}} : std::nullopt;
-            const SceneRotationView rotation{m_rotationTool, m_rotationDrag
-                ? std::optional{m_rotationDrag->node->localTransform().rotation} : std::nullopt};
+            SceneTransformView transformView{m_transformTool, std::nullopt};
+            if (m_transformDrag) {
+                const auto& transform = m_transformDrag->node->localTransform();
+                transformView.previewValue = m_transformTool == SceneTransformTool::Rotate
+                    ? transform.rotation : transform.scale;
+            }
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
                             m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(),
-                            m_grid, m_copiedBranch.has_value(), search, rotation, m_status);
+                            m_grid, m_copiedBranch.has_value(), search, transformView, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -916,8 +921,10 @@ namespace {
                 case SceneAction::Play: togglePlaytest(); break;
                 case SceneAction::Transform: openTransform(); break;
                 case SceneAction::Rotate:
+                case SceneAction::Scale:
                     if (m_document.selected()) {
-                        m_rotationTool = !m_rotationTool;
+                        const auto tool = action == SceneAction::Rotate ? SceneTransformTool::Rotate : SceneTransformTool::Scale;
+                        m_transformTool = m_transformTool == tool ? SceneTransformTool::Move : tool;
                     }
                     break;
                 case SceneAction::EditAsset:
@@ -949,10 +956,17 @@ namespace {
             if (auto* node = previewSelection()) {
                 const auto pos = screenPosition(*node);
                 const auto& canvas = m_layout.canvas;
-                if (m_rotationTool && sceneRotationHit(pos, point, canvas)) {
-                    const float initial = node->localTransform().rotation;
-                    m_rotationDrag = RotationEdit{node, initial, {pos, point, initial}};
+                const auto initial = node->localTransform();
+                if (m_transformTool == SceneTransformTool::Rotate && sceneRotationHit(pos, point, canvas)) {
+                    m_transformDrag = CanvasTransformDrag{node, initial, SceneRotationDrag{pos, point, initial.rotation}};
                     return;
+                }
+                if (m_transformTool == SceneTransformTool::Scale) {
+                    const auto handle = sceneScaleHandle(pos, canvas);
+                    if (handle && sceneScaleHit(*handle, point)) {
+                        m_transformDrag = CanvasTransformDrag{node, initial, SceneScaleDrag{pos, *handle, point, initial.scale}};
+                        return;
+                    }
                 }
                 if (pos.x >= canvas.x && pos.x < canvas.x + canvas.w &&
                     pos.y >= canvas.y && pos.y < canvas.y + canvas.h &&
@@ -1008,9 +1022,10 @@ namespace {
         void moveDrag(const SDL_MouseMotionEvent& motion) {
             if (m_panning) {
                 m_viewport.pan(static_cast<float>(motion.xrel), static_cast<float>(motion.yrel));
-            } else if (m_rotationDrag) {
-                m_rotationDrag->drag.move({motion.x, motion.y});
-                previewRotation((SDL_GetModState() & KMOD_SHIFT) != 0);
+            } else if (m_transformDrag) {
+                const SDL_Point pointer{motion.x, motion.y};
+                std::visit([pointer](auto& gesture) { gesture.move(pointer); }, m_transformDrag->gesture);
+                previewCanvasTransform((SDL_GetModState() & KMOD_SHIFT) != 0);
             } else if (m_drag) {
                 const auto& drag = *m_drag;
                 const auto zoom = m_viewport.zoom();
@@ -1027,32 +1042,38 @@ namespace {
             }
         }
 
-        void previewRotation(bool snap) {
-            if (m_rotationDrag) {
-                if (const auto angle = m_rotationDrag->drag.rotation(snap)) {
-                    m_rotationDrag->node->localTransform().rotation = *angle;
+        void previewCanvasTransform(bool snap) {
+            if (!m_transformDrag) {
+                return;
+            }
+            auto& transform = m_transformDrag->node->localTransform();
+            if (const auto* rotation = std::get_if<SceneRotationDrag>(&m_transformDrag->gesture)) {
+                if (const auto angle = rotation->rotation(snap)) {
+                    transform.rotation = *angle;
                 }
+            } else if (const auto scale = std::get<SceneScaleDrag>(m_transformDrag->gesture).scale(snap)) {
+                transform.scale = *scale;
             }
         }
 
-        void finishRotation(bool commit) {
-            if (!m_rotationDrag) {
+        void finishCanvasTransform(bool commit) {
+            if (!m_transformDrag) {
                 return;
             }
-            const auto edit = *m_rotationDrag;
-            m_rotationDrag.reset();
-            auto& angle = edit.node->localTransform().rotation;
-            if (commit && angle != edit.initial) {
+            const auto edit = *m_transformDrag;
+            m_transformDrag.reset();
+            auto& transform = edit.node->localTransform();
+            if (commit && (transform.rotation != edit.initial.rotation || transform.scale != edit.initial.scale)) {
                 auto node = *selection();
-                node.transform.rotation = angle;
+                node.transform = transform;
                 std::string error;
                 if (m_document.editSelected(std::move(node), error)) {
-                    m_status = "Node rotated.";
+                    m_status = "Transform updated.";
                     return;
                 }
                 m_status = std::move(error);
             }
-            angle = edit.initial;
+            transform = edit.initial;
         }
 
         bool handleNudge(const SDL_KeyboardEvent& key, float distance) {
@@ -1065,7 +1086,7 @@ namespace {
                 case SDLK_DOWN: step = {0, distance}; break;
                 default: return false;
             }
-            if (m_drag || m_rotationDrag || m_panning) {
+            if (m_drag || m_transformDrag || m_panning) {
                 return true;
             }
             if (key.repeat == 0) {
@@ -1125,7 +1146,7 @@ namespace {
         }
 
         void finishPendingTransforms() {
-            finishRotation(false);
+            finishCanvasTransform(false);
             finishDrag(false);
             finishNudge(true);
         }
@@ -1182,7 +1203,7 @@ namespace {
                 } else {
                     m_firstRow += std::min(lastRowOffset() - m_firstRow, static_cast<std::size_t>(-amount));
                 }
-            } else if (!m_drag && !m_rotationDrag && !m_panning && !m_choosingParent &&
+            } else if (!m_drag && !m_transformDrag && !m_panning && !m_choosingParent &&
                        SDL_PointInRect(&pointer, &m_layout.canvas)) {
                 float steps = static_cast<float>(wheel.y);
 #if SDL_VERSION_ATLEAST(2, 0, 18)
@@ -1200,7 +1221,7 @@ namespace {
             const bool alt = (key.keysym.mod & KMOD_ALT) != 0;
             const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
             if (code == SDLK_LSHIFT || code == SDLK_RSHIFT) {
-                previewRotation(shift);
+                previewCanvasTransform(shift);
             }
             if (key.repeat == 0 && shortcut && code == SDLK_f) {
                 finishPendingTransforms();
@@ -1208,7 +1229,7 @@ namespace {
                 return;
             }
             if (key.repeat == 0 && code == SDLK_ESCAPE && m_searchQuery &&
-                !m_drag && !m_rotationDrag && !m_nudge && !m_panning) {
+                !m_drag && !m_transformDrag && !m_nudge && !m_panning) {
                 closeSearch();
                 return;
             }
@@ -1257,6 +1278,7 @@ namespace {
                     case SDLK_g: action(SceneAction::ToggleGrid); break;
                     case SDLK_s: action(SceneAction::ToggleSnap); break;
                     case SDLK_e: action(SceneAction::Rotate); break;
+                    case SDLK_t: action(SceneAction::Scale); break;
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
                     case SDLK_r: finishPendingTransforms(); reloadAssets(); break;
                     case SDLK_F5: action(SceneAction::Play); break;
@@ -1267,12 +1289,12 @@ namespace {
                     case SDLK_ESCAPE:
                         if (m_nudge) {
                             finishNudge(false);
-                        } else if (m_rotationDrag) {
-                            finishRotation(false);
+                        } else if (m_transformDrag) {
+                            finishCanvasTransform(false);
                         } else if (m_drag || m_panning) {
                             finishDrag(false);
-                        } else if (m_rotationTool) {
-                            m_rotationTool = false;
+                        } else if (m_transformTool != SceneTransformTool::Move) {
+                            m_transformTool = SceneTransformTool::Move;
                         } else {
                             requestClose();
                         }
@@ -1325,7 +1347,7 @@ namespace {
                         break;
                     case SDL_KEYUP:
                         if (event.key.keysym.sym == SDLK_LSHIFT || event.key.keysym.sym == SDLK_RSHIFT) {
-                            previewRotation((event.key.keysym.mod & KMOD_SHIFT) != 0);
+                            previewCanvasTransform((event.key.keysym.mod & KMOD_SHIFT) != 0);
                         }
                         if (m_nudge && m_nudge->key == event.key.keysym.sym) {
                             finishNudge(true);
@@ -1334,8 +1356,8 @@ namespace {
                     case SDL_MOUSEBUTTONDOWN: mouseDown(event.button); break;
                     case SDL_MOUSEBUTTONUP:
                         if (event.button.button == SDL_BUTTON_LEFT) {
-                            if (m_rotationDrag) {
-                                finishRotation(true);
+                            if (m_transformDrag) {
+                                finishCanvasTransform(true);
                             } else if (m_drag) {
                                 finishDrag(true);
                             }
@@ -1382,7 +1404,7 @@ namespace {
         std::vector<SceneRow> m_rows;
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
-        std::optional<RotationEdit> m_rotationDrag;
+        std::optional<CanvasTransformDrag> m_transformDrag;
         std::optional<Nudge> m_nudge;
         std::optional<ScenePlaytest> m_playtest;
         Uint64 m_previousFrameTick = 0;
@@ -1392,7 +1414,7 @@ namespace {
         bool m_addingAsset = false;
         bool m_choosingParent = false;
         bool m_panning = false;
-        bool m_rotationTool = false;
+        SceneTransformTool m_transformTool = SceneTransformTool::Move;
         bool m_searchFocused = false;
         bool m_searchSelectAll = false;
         bool m_animationsPaused = false;
