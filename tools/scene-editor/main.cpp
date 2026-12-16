@@ -99,6 +99,7 @@ namespace {
             m_viewport.reset();
             m_hierarchy.reset();
             m_firstRow = 0;
+            closeSearch();
             refresh("Scene opened.");
             return true;
         }
@@ -138,12 +139,19 @@ namespace {
             SDL_FPoint worldDelta{};
         };
 
-        void updateLayout() {
+        std::string_view searchQuery() const {
+            return m_searchQuery ? std::string_view(*m_searchQuery) : std::string_view{};
+        }
+
+        void updateLayout(bool rebuildRows = false) {
             int width = 0;
             int height = 0;
             SDL_GetWindowSize(m_window.get(), &width, &height);
-            m_layout = makeSceneLayout(width, height);
-            revealSelection();
+            m_layout = makeSceneLayout(width, height, m_searchQuery.has_value());
+            if (m_searchFocused) {
+                SDL_SetTextInputRect(&m_layout.searchBox);
+            }
+            revealSelection(rebuildRows);
         }
 
         std::size_t lastRowOffset() const {
@@ -153,10 +161,11 @@ namespace {
 
         void revealSelection(bool documentChanged = false) {
             const auto selection = m_document.selected();
-            const bool expanded = selection && !m_choosingParent &&
+            const auto query = searchQuery();
+            const bool expanded = selection && query.empty() && !m_choosingParent &&
                                   m_hierarchy.reveal(m_document.asset(), *selection);
             if (documentChanged || expanded) {
-                m_rows = m_hierarchy.rows(m_document.asset());
+                m_rows = m_hierarchy.rows(m_document.asset(), query);
             }
             m_firstRow = std::min(m_firstRow, lastRowOffset());
             if (!selection || m_layout.visibleRows == 0) {
@@ -173,6 +182,115 @@ namespace {
                 } else if (index >= m_firstRow + visible) {
                     m_firstRow = index - visible + 1;
                 }
+            }
+        }
+
+        void focusSearch(bool selectAll) {
+            if (!m_searchQuery) {
+                m_searchQuery.emplace();
+                updateLayout();
+            }
+            if (!m_searchFocused) {
+                SDL_StartTextInput();
+                m_searchFocused = true;
+            }
+            m_searchSelectAll = selectAll && !m_searchQuery->empty();
+            SDL_SetTextInputRect(&m_layout.searchBox);
+        }
+
+        void blurSearch() {
+            if (m_searchFocused) {
+                SDL_StopTextInput();
+                m_searchFocused = false;
+                m_searchSelectAll = false;
+            }
+        }
+
+        void closeSearch() {
+            if (!m_searchQuery) {
+                return;
+            }
+            blurSearch();
+            m_searchQuery.reset();
+            m_firstRow = 0;
+            updateLayout(true);
+        }
+
+        void refreshSearchResults() {
+            m_rows = m_hierarchy.rows(m_document.asset(), searchQuery());
+            m_firstRow = 0;
+        }
+
+        void insertSearchText(std::string_view text) {
+            text = text.substr(0, text.find_first_of("\r\n"));
+            if (text.empty()) {
+                return;
+            }
+            if (m_searchSelectAll) {
+                m_searchQuery->clear();
+                m_searchSelectAll = false;
+            }
+            m_searchQuery->append(text);
+            refreshSearchResults();
+        }
+
+        void eraseSearchText(bool backward) {
+            auto& query = *m_searchQuery;
+            if (m_searchSelectAll) {
+                query.clear();
+                m_searchSelectAll = false;
+            } else if (backward && !query.empty()) {
+                auto end = query.size();
+                do {
+                    --end;
+                } while (end > 0 && (static_cast<unsigned char>(query[end]) & 0xC0) == 0x80);
+                query.resize(end);
+            } else {
+                return;
+            }
+            refreshSearchResults();
+        }
+
+        void searchKeyDown(const SDL_KeyboardEvent& key, bool shortcut) {
+            if (shortcut) {
+                switch (key.keysym.sym) {
+                    case SDLK_a: m_searchSelectAll = !m_searchQuery->empty(); break;
+                    case SDLK_c:
+                    case SDLK_x:
+                        if (m_searchSelectAll && SDL_SetClipboardText(m_searchQuery->c_str()) == 0 &&
+                            key.keysym.sym == SDLK_x) {
+                            eraseSearchText(false);
+                        }
+                        break;
+                    case SDLK_v: {
+                        const std::unique_ptr<char, decltype(&SDL_free)> clipboard(SDL_GetClipboardText(), SDL_free);
+                        if (clipboard) {
+                            insertSearchText(clipboard.get());
+                        }
+                        break;
+                    }
+                    default: break;
+                }
+                return;
+            }
+
+            switch (key.keysym.sym) {
+                case SDLK_BACKSPACE: eraseSearchText(true); break;
+                case SDLK_DELETE: eraseSearchText(false); break;
+                case SDLK_TAB: blurSearch(); break;
+                case SDLK_RETURN: case SDLK_KP_ENTER:
+                    if (key.repeat == 0) {
+                        blurSearch();
+                        const auto match = std::find_if(m_rows.begin(), m_rows.end(), [](const SceneRow& row) {
+                            return row.matchesSearch;
+                        });
+                        if (match != m_rows.end() && !m_choosingParent) {
+                            selectHierarchyNode(match->node);
+                            revealSelection();
+                        }
+                    }
+                    break;
+                default: break;
             }
         }
 
@@ -316,9 +434,11 @@ namespace {
             SDL_RenderSetViewport(renderer, nullptr);
             const auto mode = m_playtest ? SceneViewMode::Playing :
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
+            const auto search = m_searchQuery
+                ? std::optional{SceneSearchView{searchQuery(), m_searchFocused, m_searchSelectAll}} : std::nullopt;
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
                             m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(),
-                            m_grid, m_copiedBranch.has_value(), m_status);
+                            m_grid, m_copiedBranch.has_value(), search, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -700,7 +820,7 @@ namespace {
 
         void action(SceneAction action) {
             finishPendingMoves();
-            if (m_choosingParent && action != SceneAction::Reparent) {
+            if (m_choosingParent && action != SceneAction::Reparent && action != SceneAction::Find) {
                 return;
             }
             switch (action) {
@@ -710,10 +830,18 @@ namespace {
                         clearPreview();
                         m_viewport.reset();
                         m_hierarchy.reset();
+                        closeSearch();
                         refresh("New scene.");
                     }
                     break;
                 case SceneAction::Open: m_dialog.open(FileDialogMode::OpenScene); break;
+                case SceneAction::Find:
+                    if (m_searchQuery) {
+                        closeSearch();
+                    } else {
+                        focusSearch(false);
+                    }
+                    break;
                 case SceneAction::Save: saveScene(); break;
                 case SceneAction::SaveAs: openSaveAs(); break;
                 case SceneAction::SaveBranch: openSaveBranch(); break;
@@ -818,7 +946,12 @@ namespace {
 
             const auto world = m_viewport.worldPosition(point, m_layout.canvas);
             const auto* hit = m_preview && world ? m_preview->root().pick(*world) : nullptr;
-            m_document.select(hit ? editableIndex(*hit) : std::nullopt);
+            const auto selected = hit ? editableIndex(*hit) : std::nullopt;
+            m_document.select(selected);
+            if (selected && !searchQuery().empty() &&
+                std::none_of(m_rows.begin(), m_rows.end(), [&](const SceneRow& row) { return row.node == *selected; })) {
+                closeSearch();
+            }
             revealSelection();
             if (auto* node = previewSelection()) {
                 startDrag(point, *node);
@@ -951,6 +1084,7 @@ namespace {
             const SDL_Point point{button.x, button.y};
             if (button.button == SDL_BUTTON_MIDDLE && SDL_PointInRect(&point, &m_layout.canvas)) {
                 finishPendingMoves();
+                blurSearch();
                 m_panning = true;
                 return;
             }
@@ -958,6 +1092,11 @@ namespace {
                 return;
             }
             finishPendingMoves();
+            if (m_searchQuery && SDL_PointInRect(&point, &m_layout.searchBox)) {
+                focusSearch(false);
+                return;
+            }
+            blurSearch();
             if (const auto item = sceneActionAt(point, m_layout)) {
                 action(*item);
             } else if (SDL_PointInRect(&point, &m_layout.rootRow)) {
@@ -967,7 +1106,7 @@ namespace {
                 const auto index = m_firstRow + offset;
                 if (index < m_rows.size()) {
                     const auto row = m_rows[index];
-                    if (sceneDisclosureAt(point, m_layout, offset, row)) {
+                    if (sceneDisclosureAt(point, m_layout, offset, row, !searchQuery().empty())) {
                         toggleHierarchyBranch(row.node);
                     } else {
                         selectHierarchyNode(row.node);
@@ -1009,6 +1148,19 @@ namespace {
             const bool shortcut = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
             const bool alt = (key.keysym.mod & KMOD_ALT) != 0;
             const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
+            if (key.repeat == 0 && shortcut && code == SDLK_f) {
+                finishPendingMoves();
+                focusSearch(true);
+                return;
+            }
+            if (key.repeat == 0 && code == SDLK_ESCAPE && m_searchQuery && !m_drag && !m_nudge && !m_panning) {
+                closeSearch();
+                return;
+            }
+            if (m_searchFocused) {
+                searchKeyDown(key, shortcut);
+                return;
+            }
             if (key.repeat == 0 && !shortcut && alt) {
                 switch (code) {
                     case SDLK_UP: action(SceneAction::MoveEarlier); break;
@@ -1088,6 +1240,7 @@ namespace {
             }
             if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 finishPendingMoves();
+                blurSearch();
             }
             if (m_playtest) {
                 handlePlaytestEvent(event);
@@ -1105,6 +1258,11 @@ namespace {
                 }
                 switch (event.type) {
                     case SDL_KEYDOWN: keyDown(event.key); break;
+                    case SDL_TEXTINPUT:
+                        if (m_searchFocused) {
+                            insertSearchText(event.text.text);
+                        }
+                        break;
                     case SDL_KEYUP:
                         if (m_nudge && m_nudge->key == event.key.keysym.sym) {
                             finishNudge(true);
@@ -1151,6 +1309,7 @@ namespace {
         EditorDialog m_dialog;
         SceneLayout m_layout{};
         SceneHierarchy m_hierarchy;
+        std::optional<std::string> m_searchQuery;
         std::vector<SceneRow> m_rows;
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
@@ -1163,6 +1322,8 @@ namespace {
         bool m_addingAsset = false;
         bool m_choosingParent = false;
         bool m_panning = false;
+        bool m_searchFocused = false;
+        bool m_searchSelectAll = false;
         bool m_animationsPaused = false;
         bool m_running = true;
     };

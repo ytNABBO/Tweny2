@@ -27,6 +27,19 @@ namespace Tweny2SceneEditor {
             // Scene names can contain path punctuation but cannot contain a null byte.
             path.push_back('\0');
         }
+
+        char lowerAscii(char value) {
+            return value >= 'A' && value <= 'Z' ? static_cast<char>(value + ('a' - 'A')) : value;
+        }
+
+        bool containsNameMatch(std::string_view name, std::string_view query) {
+            return query.size() <= name.size() &&
+                   std::search(name.begin(), name.end(), query.begin(), query.end(), [](char left, char right) {
+                       return lowerAscii(left) == lowerAscii(right);
+                   }) != name.end();
+        }
+
+        enum class SearchResult : unsigned char { Excluded, Ancestor, Match };
     }
 
     void SceneHierarchy::reset() {
@@ -71,14 +84,28 @@ namespace Tweny2SceneEditor {
         return changed;
     }
 
-    std::vector<SceneRow> SceneHierarchy::rows(const Tweny2::Scene2DAsset& asset) const {
+    std::vector<SceneRow> SceneHierarchy::rows(const Tweny2::Scene2DAsset& asset, std::string_view query) const {
         const auto count = asset.nodes.size();
+        const bool filtering = !query.empty();
+        std::vector<SearchResult> searchResults(filtering ? count : 0, SearchResult::Excluded);
         std::vector<std::size_t> firstChild(count + 1, count);
         std::vector<std::size_t> nextSibling(count, count);
         // Link siblings in insertion order without reordering the serialized node indices.
         for (std::size_t remaining = count; remaining > 0; --remaining) {
             const auto node = remaining - 1;
             const auto parent = parentIndex(asset, node);
+            if (filtering) {
+                if (containsNameMatch(asset.nodes[node].name, query)) {
+                    searchResults[node] = SearchResult::Match;
+                }
+                if (searchResults[node] == SearchResult::Excluded) {
+                    continue;
+                }
+                // Parents follow their descendants in this pass.
+                if (parent != count) {
+                    searchResults[parent] = SearchResult::Ancestor;
+                }
+            }
             nextSibling[node] = firstChild[parent];
             firstChild[parent] = node;
         }
@@ -90,11 +117,11 @@ namespace Tweny2SceneEditor {
         std::vector<SceneRow> rows;
         std::vector<PendingRow> pending;
         std::string path;
-        const bool trackPaths = !m_collapsedPaths.empty();
-        if (!trackPaths) {
+        const bool trackPaths = !filtering && !m_collapsedPaths.empty();
+        if (!filtering && !trackPaths) {
             rows.reserve(count);
         }
-        if (count != 0) {
+        if (firstChild[count] != count) {
             pending.push_back({{firstChild[count], 0}, 0});
         }
         while (!pending.empty()) {
@@ -102,6 +129,7 @@ namespace Tweny2SceneEditor {
             pending.pop_back();
             const auto child = firstChild[row.node];
             row.hasChildren = child != count;
+            row.matchesSearch = filtering && searchResults[row.node] == SearchResult::Match;
             if (row.hasChildren && trackPaths) {
                 path.resize(parentPathLength);
                 appendName(path, asset.nodes[row.node].name);

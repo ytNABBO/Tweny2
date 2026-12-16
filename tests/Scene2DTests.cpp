@@ -673,6 +673,50 @@ namespace {
                 "Resetting the hierarchy view must reopen every branch");
     }
 
+    void testSceneHierarchySearch() {
+        Tweny2::Scene2DAsset asset;
+        const auto addNode = [&](int parent, std::string_view name) {
+            auto& node = asset.nodes.emplace_back();
+            node.parent = parent;
+            node.name = name;
+        };
+        addNode(-1, "Fleet");
+        addNode(-1, "Brass Lamp");
+        addNode(0, "Parts");
+        addNode(1, "Switch");
+        addNode(2, u8"Café LAMP");
+        addNode(0, "Table");
+        addNode(2, "lamp shade");
+        addNode(5, "Cabin");
+
+        Tweny2SceneEditor::SceneHierarchy hierarchy;
+        require(hierarchy.toggle(asset, 2) && hierarchy.toggle(asset, 0), "Expected to fold the search fixture");
+        const auto results = hierarchy.rows(asset, "lAmP");
+        const std::array<std::size_t, 5> order{0, 2, 4, 6, 1};
+        const std::array depths{0, 1, 2, 2, 0};
+        require(results.size() == order.size(), "Search must include only name matches and their ancestors");
+        for (std::size_t index = 0; index < order.size(); ++index) {
+            const auto& row = results[index];
+            require(row.node == order[index] && row.depth == depths[index] && !row.collapsed &&
+                    row.hasChildren == (index < 2) && row.matchesSearch == (index >= 2),
+                    "Search must retain authored order and depth and distinguish matches from ancestors");
+        }
+
+        const auto literal = hierarchy.rows(asset, u8"fé LaM");
+        require(literal.size() == 3 && literal.back().node == 4 && literal.back().matchesSearch &&
+                hierarchy.rows(asset, u8"FÉ").empty() && hierarchy.rows(asset, "lantern").empty(),
+                "Search must match ASCII substrings case-insensitively and compare other bytes literally");
+
+        const auto restored = hierarchy.rows(asset);
+        require(restored.size() == 3 && restored.front().node == 0 && restored.front().collapsed &&
+                std::none_of(restored.begin(), restored.end(), [](const auto& row) { return row.matchesSearch; }),
+                "Clearing search must restore the folded hierarchy without match markers");
+        require(!hierarchy.toggle(asset, 0), "Expected to expand the ancestor after search");
+        const auto reopened = hierarchy.rows(asset);
+        require(reopened.size() == 6 && reopened[1].node == 2 && reopened[1].collapsed,
+                "Searching inside a folded branch must preserve its nested folds");
+    }
+
     void testDuplicateSceneBranch() {
         const auto project = fs::path("branch duplication project");
         const auto hostPath = project / "host.tweny2scene";
@@ -998,6 +1042,7 @@ int main() {
         testLinkedScenes(renderer.get());
         testSceneHierarchyEdits();
         testSceneHierarchyCollapse();
+        testSceneHierarchySearch();
         testDuplicateSceneBranch();
         testSceneBranchClipboard();
         testSaveSceneBranch(renderer.get());

@@ -16,7 +16,7 @@ namespace Tweny2SceneEditor {
     enum class SceneAction {
         New, Open, Save, SaveAs, Undo, Redo, AddNode, AddSprite, AddTilemap, Remove, Transform, EditAsset,
         ToggleVisible, MoveEarlier, MoveLater, Reparent, Play, AddScene, SaveBranch, DuplicateBranch,
-        ToggleGrid, GridSpacing, ToggleSnap, CopyBranch, PasteBranch, Count
+        ToggleGrid, GridSpacing, ToggleSnap, CopyBranch, PasteBranch, Find, Count
     };
 
     enum class SceneViewMode { Editing, ChoosingParent, Playing };
@@ -28,6 +28,7 @@ namespace Tweny2SceneEditor {
         SDL_Rect hierarchy{};
         SDL_Rect rows{};
         SDL_Rect rootRow{};
+        SDL_Rect searchBox{};
         SDL_Rect inspector{};
         int visibleRows = 0;
         int rowHeight = 24;
@@ -40,12 +41,20 @@ namespace Tweny2SceneEditor {
         bool snapping = false;
     };
 
-    SceneLayout makeSceneLayout(int width, int height);
+    struct SceneSearchView {
+        std::string_view query;
+        bool focused = false;
+        bool selectAll = false;
+    };
+
+    SceneLayout makeSceneLayout(int width, int height, bool searchOpen = false);
     std::optional<SceneAction> sceneActionAt(SDL_Point point, const SceneLayout& layout);
-    bool sceneDisclosureAt(SDL_Point point, const SceneLayout& layout, std::size_t offset, const SceneRow& row);
+    bool sceneDisclosureAt(SDL_Point point, const SceneLayout& layout, std::size_t offset,
+                           const SceneRow& row, bool filtering = false);
     void drawSceneGrid(SDL_Renderer* renderer, SDL_Point canvasSize, const SceneGridLines& grid);
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
-                         float zoom, const SceneGridSettings& grid, bool hasCopiedBranch, std::string_view status);
+                         float zoom, const SceneGridSettings& grid, bool hasCopiedBranch,
+                         std::optional<SceneSearchView> search, std::string_view status);
 }

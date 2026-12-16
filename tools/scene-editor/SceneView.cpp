@@ -71,6 +71,35 @@ namespace Tweny2SceneEditor {
             SDL_RenderDrawLines(renderer, collapsed ? right : down, 3);
         }
 
+        void drawSearchBox(SDL_Renderer* renderer, const SDL_Rect& box, const SceneSearchView& search) {
+            constexpr int padding = 10;
+            constexpr int textScale = 2;
+            constexpr int textAdvance = 6 * textScale;
+            const int x = box.x + padding;
+            const int y = box.y + (box.h - 7 * textScale) / 2;
+            const int width = box.w - 2 * padding;
+            const auto capacity = static_cast<std::size_t>(std::max(0, width - 1) / textAdvance);
+            auto query = search.query;
+            if (search.focused && query.size() > capacity) {
+                query.remove_prefix(query.size() - capacity);
+                while (!query.empty() && (static_cast<unsigned char>(query.front()) & 0xC0) == 0x80) {
+                    query.remove_prefix(1);
+                }
+            }
+
+            fill(renderer, box, WORKSPACE);
+            outline(renderer, box, search.focused ? ACCENT : BORDER);
+            const int textEnd = x + static_cast<int>(std::min(query.size(), capacity)) * textAdvance;
+            if (search.focused && search.selectAll && !query.empty()) {
+                fill(renderer, {x, box.y + 5, textEnd - x, box.h - 10}, SELECTION);
+            }
+            drawText(renderer, search.query.empty() ? "Find nodes" : query,
+                     x, y, textScale, search.query.empty() ? MUTED : TEXT, width);
+            if (search.focused && (!search.selectAll || query.empty())) {
+                fill(renderer, {textEnd - 1, box.y + 6, 2, box.h - 12}, ACCENT);
+            }
+        }
+
         void drawToolbar(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          SceneViewMode mode) {
             fill(renderer, {0, 0, layout.width, WORKSPACE_Y - 9}, PANEL);
@@ -101,13 +130,16 @@ namespace Tweny2SceneEditor {
 
         void drawHierarchy(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                            const std::vector<SceneRow>& rows, std::size_t firstRow, SceneViewMode mode,
-                           bool hasCopiedBranch) {
+                           bool hasCopiedBranch, std::optional<SceneSearchView> search) {
             const auto& panel = layout.hierarchy;
             const bool enabled = mode == SceneViewMode::Editing;
             const bool choosingParent = mode == SceneViewMode::ChoosingParent;
+            const bool filtering = search && !search->query.empty();
             fill(renderer, panel, PANEL);
             outline(renderer, panel, choosingParent ? ACCENT : BORDER);
             drawText(renderer, "HIERARCHY", panel.x + INSET, panel.y + 13, 2, TEXT, panel.w - 2 * INSET);
+            drawButton(renderer, button(layout, SceneAction::Find), "FIND",
+                       mode != SceneViewMode::Playing, search.has_value());
             drawButton(renderer, button(layout, SceneAction::AddNode), "+ NODE", enabled);
             drawButton(renderer, button(layout, SceneAction::AddSprite), "+ SPRITE", enabled);
             drawButton(renderer, button(layout, SceneAction::Remove), "-",
@@ -124,6 +156,9 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::Reparent), choosingParent ? "CANCEL" : "PARENT",
                        choosingParent || (enabled && document.selected().has_value()), choosingParent);
 
+            if (search) {
+                drawSearchBox(renderer, layout.searchBox, *search);
+            }
             const bool rootSelected = !document.selected();
             fill(renderer, layout.rootRow, rootSelected ? SELECTION : CONTROL);
             outline(renderer, layout.rootRow, rootSelected ? ACCENT : BORDER);
@@ -134,21 +169,26 @@ namespace Tweny2SceneEditor {
             drawText(renderer, "Scene root", rootX + 26, rootY + 6, 2,
                      rootSelected ? ACCENT : TEXT, layout.rootRow.w - 34);
 
+            if (filtering && rows.empty() && layout.visibleRows > 0) {
+                drawText(renderer, "No matches", layout.rows.x + 6, layout.rows.y + 4, 2,
+                         MUTED, layout.rows.w - 12);
+            }
             const auto start = std::min(firstRow, rows.size());
             const auto shown = std::min(rows.size() - start, static_cast<std::size_t>(layout.visibleRows));
             for (std::size_t offset = 0; offset < shown; ++offset) {
                 const auto& row = rows[start + offset];
                 const auto& node = document.asset().nodes[row.node];
                 const bool selected = document.selected() == row.node;
+                const bool muted = !node.visible || (filtering && !row.matchesSearch);
                 const auto item = hierarchyRow(layout, offset);
                 fill(renderer, item, selected ? SELECTION : CONTROL);
                 if (selected) {
                     fill(renderer, {item.x, item.y, 3, item.h}, ACCENT);
                 }
                 const int iconX = hierarchyIconX(item, row);
-                const SDL_Color icon = !node.visible ? MUTED : node.scenePath ? LINKED_SCENE :
+                const SDL_Color icon = muted ? MUTED : node.scenePath ? LINKED_SCENE :
                                        node.tilemapPath ? TILEMAP : node.sprite ? SPRITE : ACCENT;
-                if (row.hasChildren) {
+                if (row.hasChildren && !filtering) {
                     drawDisclosure(renderer, hierarchyDisclosure(item, row), row.collapsed, selected ? ACCENT : MUTED);
                 } else {
                     fill(renderer, {iconX - 6, item.y + 10, 4, 1}, BORDER);
@@ -169,7 +209,7 @@ namespace Tweny2SceneEditor {
                 }
                 const int textX = iconX + 14;
                 drawText(renderer, node.name, textX, item.y + 4, 2,
-                         node.visible ? (selected ? ACCENT : TEXT) : MUTED, item.x + item.w - textX - 7);
+                         muted ? MUTED : selected ? ACCENT : TEXT, item.x + item.w - textX - 7);
             }
 
             if (layout.visibleRows > 0 && rows.size() > static_cast<std::size_t>(layout.visibleRows)) {
@@ -309,7 +349,7 @@ namespace Tweny2SceneEditor {
         }
     }
 
-    SceneLayout makeSceneLayout(int width, int height) {
+    SceneLayout makeSceneLayout(int width, int height, bool searchOpen) {
         SceneLayout layout;
         layout.width = width;
         layout.height = height;
@@ -321,7 +361,11 @@ namespace Tweny2SceneEditor {
         layout.inspector = {right, WORKSPACE_Y, INSPECTOR_WIDTH, workspaceHeight};
         const int hierarchyStart = MARGIN + INSET;
         layout.rootRow = {hierarchyStart, WORKSPACE_Y + 72, HIERARCHY_WIDTH - 2 * INSET, 26};
-        const int rowsTop = WORKSPACE_Y + 104;
+        if (searchOpen) {
+            layout.searchBox = layout.rootRow;
+            layout.rootRow.y += layout.searchBox.h + 8;
+        }
+        const int rowsTop = layout.rootRow.y + layout.rootRow.h + 6;
         const int hierarchyControlsY = WORKSPACE_Y + workspaceHeight - INSET - HIERARCHY_BUTTON_HEIGHT;
         const int duplicateY = hierarchyControlsY - 6 - HIERARCHY_BUTTON_HEIGHT;
         const int clipboardY = duplicateY - 6 - HIERARCHY_BUTTON_HEIGHT;
@@ -345,6 +389,9 @@ namespace Tweny2SceneEditor {
         placeToolbar(SceneAction::SaveBranch, 138);
 
         const int actionsY = WORKSPACE_Y + 34;
+        const int findWidth = 64;
+        layout.buttons[buttonIndex(SceneAction::Find)] = {hierarchyStart + layout.rootRow.w - findWidth,
+                                                          WORKSPACE_Y + 6, findWidth, 26};
         layout.buttons[buttonIndex(SceneAction::AddNode)] = {hierarchyStart, actionsY, 78, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::AddSprite)] = {hierarchyStart + 84, actionsY, 96, HIERARCHY_BUTTON_HEIGHT};
         layout.buttons[buttonIndex(SceneAction::Remove)] = {hierarchyStart + 186, actionsY, 22, HIERARCHY_BUTTON_HEIGHT};
@@ -388,9 +435,10 @@ namespace Tweny2SceneEditor {
         return std::nullopt;
     }
 
-    bool sceneDisclosureAt(SDL_Point point, const SceneLayout& layout, std::size_t offset, const SceneRow& row) {
+    bool sceneDisclosureAt(SDL_Point point, const SceneLayout& layout, std::size_t offset,
+                           const SceneRow& row, bool filtering) {
         const auto disclosure = hierarchyDisclosure(hierarchyRow(layout, offset), row);
-        return row.hasChildren && SDL_PointInRect(&point, &disclosure);
+        return !filtering && row.hasChildren && SDL_PointInRect(&point, &disclosure);
     }
 
     void drawSceneGrid(SDL_Renderer* renderer, SDL_Point canvasSize, const SceneGridLines& grid) {
@@ -411,10 +459,11 @@ namespace Tweny2SceneEditor {
     void drawSceneEditor(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
-                         float zoom, const SceneGridSettings& grid, bool hasCopiedBranch, std::string_view status) {
+                         float zoom, const SceneGridSettings& grid, bool hasCopiedBranch,
+                         std::optional<SceneSearchView> search, std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
         drawToolbar(renderer, layout, document, mode);
-        drawHierarchy(renderer, layout, document, rows, firstRow, mode, hasCopiedBranch);
+        drawHierarchy(renderer, layout, document, rows, firstRow, mode, hasCopiedBranch, search);
         drawInspector(renderer, layout, document, mode == SceneViewMode::Editing);
         outline(renderer, layout.canvas, playing ? SPRITE : BORDER);
         if (anchor) {
