@@ -1017,6 +1017,60 @@ namespace {
                 !snapGridDelta({2, 4}, {std::numeric_limits<float>::infinity(), 1}, 16),
                 "Snapping must reject invalid spacing and displacements");
     }
+
+    void testSceneRotationDrag() {
+        using Tweny2SceneEditor::SceneRotationDrag;
+        using Tweny2SceneEditor::sceneRotationHit;
+        const SDL_Rect canvas{200, 100, 400, 300};
+        const SDL_FPoint pivot{300, 200};
+        const SDL_Point right{344, 200};
+        const SDL_Point down{300, 244};
+        const SDL_Point left{256, 200};
+        const SDL_Point up{300, 156};
+        require(sceneRotationHit(pivot, right, canvas) && sceneRotationHit(pivot, {337, 200}, canvas) &&
+                sceneRotationHit(pivot, {351, 200}, canvas) && !sceneRotationHit(pivot, {352, 200}, canvas) &&
+                !sceneRotationHit(pivot, {300, 200}, canvas),
+                "The rotation ring should be easy to grab and leave the pivot free");
+        require(sceneRotationHit({207, 200}, {251, 200}, canvas) &&
+                !sceneRotationHit({207, 200}, {163, 200}, canvas) &&
+                !sceneRotationHit({199, 200}, {243, 200}, canvas),
+                "Only the visible part of a ring around an on-canvas pivot is interactive");
+
+        SceneRotationDrag clockwise(pivot, right, 7.0f);
+        require(clockwise.rotation(true) == 7.0f, "Starting a snapped rotation should preserve the original angle");
+        clockwise.move(down);
+        require(clockwise.rotation(false) == 97.0f, "Downward movement from the right must rotate clockwise");
+        for (const SDL_Point point : {left, up, right, down, left, up, right}) {
+            clockwise.move(point);
+        }
+        require(clockwise.rotation(false) == 727.0f, "The rotation gesture must accumulate complete turns");
+
+        SceneRotationDrag counterclockwise(pivot, right, 7.0f);
+        counterclockwise.move({341, 185});
+        const auto unsnapped = counterclockwise.rotation(false);
+        require(counterclockwise.rotation(true) == -8.0f && unsnapped && *unsnapped < -13.0f,
+                "Snapping must round the counterclockwise change relative to the original angle");
+        counterclockwise.move(right);
+        require(counterclockwise.rotation(false) == 7.0f, "Returning through a reversed arc should restore the angle");
+
+        SceneRotationDrag acrossCut(pivot, {256, 205}, 0.0f);
+        acrossCut.move({256, 195});
+        require(acrossCut.rotation(true) == 15.0f, "Crossing the angle branch cut must continue the short clockwise arc");
+        acrossCut.move({256, 205});
+        require(acrossCut.rotation(false) == 0.0f, "Crossing back over the branch cut should reverse the same change");
+
+        SceneRotationDrag throughPivot(pivot, right, 5.0f);
+        throughPivot.move(down);
+        throughPivot.move({300, 201});
+        throughPivot.move(left);
+        require(throughPivot.rotation(false) == 95.0f, "Passing near the pivot should resume from a fresh pointer angle");
+        throughPivot.move(up);
+        require(throughPivot.rotation(false) == 185.0f, "The gesture must still rotate after leaving the pivot");
+
+        SceneRotationDrag invalid(pivot, right, std::numeric_limits<float>::quiet_NaN());
+        require(!invalid.rotation(false) && !sceneRotationHit({pivot.x, std::numeric_limits<float>::infinity()}, right, canvas),
+                "The rotation gesture must reject nonfinite angles and hit positions");
+    }
 }
 
 int main() {
@@ -1048,6 +1102,7 @@ int main() {
         testSaveSceneBranch(renderer.get());
         testSceneViewport();
         testSceneGrid();
+        testSceneRotationDrag();
     } catch (const std::exception& error) {
         std::cerr << "Scene test failed. " << error.what() << '\n';
         result = 1;

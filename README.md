@@ -69,6 +69,8 @@ Click a sprite, a painted tile, or a linked scene's artwork in the canvas to sel
 
 **Edit Transform** changes the node name, local position, rotation, and scale. Use **Edit Sprite** to change the image, pivot, or region. **Hide** and **Show** toggle the selected node and its subtree.
 
+Choose **Rotate** in the inspector or press **E** to show the rotation ring around the selected node's origin. Drag the ring to turn the branch. Hold **Shift** to rotate in 15° increments from its starting angle. Release the mouse to commit one undoable edit, or press **Escape** during the drag to cancel.
+
 Scroll over the canvas to zoom around the pointer and middle-drag to pan. Press **F** to frame the selected branch, or select **Scene root** and press **F** to frame the whole visible scene. The zoom range is 12.5% to 800%. If a selected node has no visible content, **F** centers its origin at the current zoom. Press **Home** to reset pan and zoom.
 
 Choose **Grid** or press **G** to show the world grid. The spacing button cycles through 8, 16, 24, 32, 48, and 64 pixels, starting at 16. Choose **Snap** or press **S** to align a node's origin to the nearest grid intersection as you drag. Snap works with the grid hidden, and zooming out shows fewer lines at the same world alignment.

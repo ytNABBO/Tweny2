@@ -11,6 +11,10 @@ namespace Tweny2SceneEditor {
         constexpr double ZOOM_PER_STEP = 1.25;
         constexpr double FRAME_PADDING = 36.0;
         constexpr double MIN_GRID_LINE_SPACING = 8.0;
+        constexpr double ROTATION_HIT_TOLERANCE = 7.0;
+        constexpr double ROTATION_DEAD_ZONE = 8.0;
+        constexpr double ROTATION_SNAP_STEP = 15.0;
+        constexpr double DEGREES_PER_RADIAN = 57.29577951308232;
 
         bool visibleCanvas(SDL_Rect canvas) {
             return canvas.w > 0 && canvas.h > 0;
@@ -28,6 +32,51 @@ namespace Tweny2SceneEditor {
         double framedExtent(int pixels) {
             return pixels - 2 * std::min(FRAME_PADDING, pixels * 0.25);
         }
+
+        std::optional<double> pointerAngle(SDL_FPoint pivot, SDL_Point pointer) {
+            const double x = static_cast<double>(pointer.x) - pivot.x;
+            const double y = static_cast<double>(pointer.y) - pivot.y;
+            if (!std::isfinite(x) || !std::isfinite(y) ||
+                x * x + y * y < ROTATION_DEAD_ZONE * ROTATION_DEAD_ZONE) {
+                return std::nullopt;
+            }
+            return std::atan2(y, x) * DEGREES_PER_RADIAN;
+        }
+    }
+
+    bool sceneRotationHit(SDL_FPoint pivot, SDL_Point pointer, SDL_Rect canvas) {
+        const auto inside = [canvas](double x, double y) {
+            x -= canvas.x;
+            y -= canvas.y;
+            return x >= 0.0 && x < canvas.w && y >= 0.0 && y < canvas.h;
+        };
+        if (!inside(pivot.x, pivot.y) || !inside(pointer.x, pointer.y)) {
+            return false;
+        }
+        const double radius = std::hypot(static_cast<double>(pointer.x) - pivot.x,
+                                         static_cast<double>(pointer.y) - pivot.y);
+        return std::abs(radius - SCENE_ROTATION_RADIUS) <= ROTATION_HIT_TOLERANCE;
+    }
+
+    SceneRotationDrag::SceneRotationDrag(SDL_FPoint pivot, SDL_Point pointer, float initialRotation)
+        : m_pivot(pivot), m_initialRotation(initialRotation), m_previousAngle(pointerAngle(pivot, pointer)) {}
+
+    void SceneRotationDrag::move(SDL_Point pointer) {
+        const auto angle = pointerAngle(m_pivot, pointer);
+        if (angle && m_previousAngle) {
+            // Unwrap each pointer step so crossing the branch cut does not reverse the gesture.
+            m_delta += std::remainder(*angle - *m_previousAngle, 360.0);
+        }
+        m_previousAngle = angle;
+    }
+
+    std::optional<float> SceneRotationDrag::rotation(bool snap) const {
+        const double delta = snap ? std::round(m_delta / ROTATION_SNAP_STEP) * ROTATION_SNAP_STEP : m_delta;
+        const double result = static_cast<double>(m_initialRotation) + delta;
+        if (!(std::abs(result) <= std::numeric_limits<float>::max())) {
+            return std::nullopt;
+        }
+        return delta == 0.0 ? m_initialRotation : static_cast<float>(result);
     }
 
     std::optional<SDL_FPoint> snapGridDelta(SDL_FPoint origin, SDL_FPoint worldDelta, int spacing) {

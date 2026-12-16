@@ -139,6 +139,12 @@ namespace {
             SDL_FPoint worldDelta{};
         };
 
+        struct RotationEdit {
+            Tweny2::Node2D* node;
+            float initial;
+            SceneRotationDrag drag;
+        };
+
         std::string_view searchQuery() const {
             return m_searchQuery ? std::string_view(*m_searchQuery) : std::string_view{};
         }
@@ -395,7 +401,7 @@ namespace {
         }
 
         void frameSelection() {
-            finishPendingMoves();
+            finishPendingTransforms();
             if (!m_preview) {
                 return;
             }
@@ -436,9 +442,11 @@ namespace {
                               m_choosingParent ? SceneViewMode::ChoosingParent : SceneViewMode::Editing;
             const auto search = m_searchQuery
                 ? std::optional{SceneSearchView{searchQuery(), m_searchFocused, m_searchSelectAll}} : std::nullopt;
+            const SceneRotationView rotation{m_rotationTool, m_rotationDrag
+                ? std::optional{m_rotationDrag->node->localTransform().rotation} : std::nullopt};
             drawSceneEditor(renderer, m_layout, m_document, m_rows, m_firstRow,
                             m_playtest ? std::nullopt : anchor(), mode, m_animationsPaused, m_viewport.zoom(),
-                            m_grid, m_copiedBranch.has_value(), search, m_status);
+                            m_grid, m_copiedBranch.has_value(), search, rotation, m_status);
             m_dialog.draw(renderer, m_layout.width, m_layout.height);
             SDL_RenderPresent(renderer);
         }
@@ -819,7 +827,7 @@ namespace {
         }
 
         void action(SceneAction action) {
-            finishPendingMoves();
+            finishPendingTransforms();
             if (m_choosingParent && action != SceneAction::Reparent && action != SceneAction::Find) {
                 return;
             }
@@ -907,6 +915,11 @@ namespace {
                 case SceneAction::Reparent: toggleParentPicker(); break;
                 case SceneAction::Play: togglePlaytest(); break;
                 case SceneAction::Transform: openTransform(); break;
+                case SceneAction::Rotate:
+                    if (m_document.selected()) {
+                        m_rotationTool = !m_rotationTool;
+                    }
+                    break;
                 case SceneAction::EditAsset:
                     if (const auto* node = selection(); node && node->scenePath) {
                         openSceneLink(false);
@@ -936,6 +949,11 @@ namespace {
             if (auto* node = previewSelection()) {
                 const auto pos = screenPosition(*node);
                 const auto& canvas = m_layout.canvas;
+                if (m_rotationTool && sceneRotationHit(pos, point, canvas)) {
+                    const float initial = node->localTransform().rotation;
+                    m_rotationDrag = RotationEdit{node, initial, {pos, point, initial}};
+                    return;
+                }
                 if (pos.x >= canvas.x && pos.x < canvas.x + canvas.w &&
                     pos.y >= canvas.y && pos.y < canvas.y + canvas.h &&
                     std::abs(point.x - pos.x) <= 10 && std::abs(point.y - pos.y) <= 10) {
@@ -990,6 +1008,9 @@ namespace {
         void moveDrag(const SDL_MouseMotionEvent& motion) {
             if (m_panning) {
                 m_viewport.pan(static_cast<float>(motion.xrel), static_cast<float>(motion.yrel));
+            } else if (m_rotationDrag) {
+                m_rotationDrag->drag.move({motion.x, motion.y});
+                previewRotation((SDL_GetModState() & KMOD_SHIFT) != 0);
             } else if (m_drag) {
                 const auto& drag = *m_drag;
                 const auto zoom = m_viewport.zoom();
@@ -1006,6 +1027,34 @@ namespace {
             }
         }
 
+        void previewRotation(bool snap) {
+            if (m_rotationDrag) {
+                if (const auto angle = m_rotationDrag->drag.rotation(snap)) {
+                    m_rotationDrag->node->localTransform().rotation = *angle;
+                }
+            }
+        }
+
+        void finishRotation(bool commit) {
+            if (!m_rotationDrag) {
+                return;
+            }
+            const auto edit = *m_rotationDrag;
+            m_rotationDrag.reset();
+            auto& angle = edit.node->localTransform().rotation;
+            if (commit && angle != edit.initial) {
+                auto node = *selection();
+                node.transform.rotation = angle;
+                std::string error;
+                if (m_document.editSelected(std::move(node), error)) {
+                    m_status = "Node rotated.";
+                    return;
+                }
+                m_status = std::move(error);
+            }
+            angle = edit.initial;
+        }
+
         bool handleNudge(const SDL_KeyboardEvent& key, float distance) {
             const auto code = key.keysym.sym;
             SDL_FPoint step;
@@ -1016,7 +1065,7 @@ namespace {
                 case SDLK_DOWN: step = {0, distance}; break;
                 default: return false;
             }
-            if (m_drag || m_panning) {
+            if (m_drag || m_rotationDrag || m_panning) {
                 return true;
             }
             if (key.repeat == 0) {
@@ -1075,7 +1124,8 @@ namespace {
             }
         }
 
-        void finishPendingMoves() {
+        void finishPendingTransforms() {
+            finishRotation(false);
             finishDrag(false);
             finishNudge(true);
         }
@@ -1083,7 +1133,7 @@ namespace {
         void mouseDown(const SDL_MouseButtonEvent& button) {
             const SDL_Point point{button.x, button.y};
             if (button.button == SDL_BUTTON_MIDDLE && SDL_PointInRect(&point, &m_layout.canvas)) {
-                finishPendingMoves();
+                finishPendingTransforms();
                 blurSearch();
                 m_panning = true;
                 return;
@@ -1091,7 +1141,7 @@ namespace {
             if (button.button != SDL_BUTTON_LEFT || m_panning) {
                 return;
             }
-            finishPendingMoves();
+            finishPendingTransforms();
             if (m_searchQuery && SDL_PointInRect(&point, &m_layout.searchBox)) {
                 focusSearch(false);
                 return;
@@ -1132,7 +1182,8 @@ namespace {
                 } else {
                     m_firstRow += std::min(lastRowOffset() - m_firstRow, static_cast<std::size_t>(-amount));
                 }
-            } else if (!m_drag && !m_panning && !m_choosingParent && SDL_PointInRect(&pointer, &m_layout.canvas)) {
+            } else if (!m_drag && !m_rotationDrag && !m_panning && !m_choosingParent &&
+                       SDL_PointInRect(&pointer, &m_layout.canvas)) {
                 float steps = static_cast<float>(wheel.y);
 #if SDL_VERSION_ATLEAST(2, 0, 18)
                 if (wheel.preciseY != 0.0f) {
@@ -1148,12 +1199,16 @@ namespace {
             const bool shortcut = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
             const bool alt = (key.keysym.mod & KMOD_ALT) != 0;
             const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
+            if (code == SDLK_LSHIFT || code == SDLK_RSHIFT) {
+                previewRotation(shift);
+            }
             if (key.repeat == 0 && shortcut && code == SDLK_f) {
-                finishPendingMoves();
+                finishPendingTransforms();
                 focusSearch(true);
                 return;
             }
-            if (key.repeat == 0 && code == SDLK_ESCAPE && m_searchQuery && !m_drag && !m_nudge && !m_panning) {
+            if (key.repeat == 0 && code == SDLK_ESCAPE && m_searchQuery &&
+                !m_drag && !m_rotationDrag && !m_nudge && !m_panning) {
                 closeSearch();
                 return;
             }
@@ -1197,12 +1252,13 @@ namespace {
             } else if (!shortcut && key.repeat == 0) {
                 switch (code) {
                     case SDLK_DELETE: action(SceneAction::Remove); break;
-                    case SDLK_HOME: finishPendingMoves(); m_viewport.reset(); break;
+                    case SDLK_HOME: finishPendingTransforms(); m_viewport.reset(); break;
                     case SDLK_f: frameSelection(); break;
                     case SDLK_g: action(SceneAction::ToggleGrid); break;
                     case SDLK_s: action(SceneAction::ToggleSnap); break;
+                    case SDLK_e: action(SceneAction::Rotate); break;
                     case SDLK_RETURN: case SDLK_KP_ENTER: action(SceneAction::EditAsset); break;
-                    case SDLK_r: finishPendingMoves(); reloadAssets(); break;
+                    case SDLK_r: finishPendingTransforms(); reloadAssets(); break;
                     case SDLK_F5: action(SceneAction::Play); break;
                     case SDLK_SPACE:
                         m_animationsPaused = !m_animationsPaused;
@@ -1211,8 +1267,12 @@ namespace {
                     case SDLK_ESCAPE:
                         if (m_nudge) {
                             finishNudge(false);
+                        } else if (m_rotationDrag) {
+                            finishRotation(false);
                         } else if (m_drag || m_panning) {
                             finishDrag(false);
+                        } else if (m_rotationTool) {
+                            m_rotationTool = false;
                         } else {
                             requestClose();
                         }
@@ -1223,7 +1283,7 @@ namespace {
         }
 
         void requestClose() {
-            finishPendingMoves();
+            finishPendingTransforms();
             if (canLeave()) {
                 m_running = false;
             }
@@ -1239,7 +1299,7 @@ namespace {
                 updateLayout();
             }
             if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                finishPendingMoves();
+                finishPendingTransforms();
                 blurSearch();
             }
             if (m_playtest) {
@@ -1264,19 +1324,28 @@ namespace {
                         }
                         break;
                     case SDL_KEYUP:
+                        if (event.key.keysym.sym == SDLK_LSHIFT || event.key.keysym.sym == SDLK_RSHIFT) {
+                            previewRotation((event.key.keysym.mod & KMOD_SHIFT) != 0);
+                        }
                         if (m_nudge && m_nudge->key == event.key.keysym.sym) {
                             finishNudge(true);
                         }
                         break;
                     case SDL_MOUSEBUTTONDOWN: mouseDown(event.button); break;
                     case SDL_MOUSEBUTTONUP:
-                        if (event.button.button == SDL_BUTTON_LEFT && m_drag) { finishDrag(true); }
+                        if (event.button.button == SDL_BUTTON_LEFT) {
+                            if (m_rotationDrag) {
+                                finishRotation(true);
+                            } else if (m_drag) {
+                                finishDrag(true);
+                            }
+                        }
                         if (event.button.button == SDL_BUTTON_MIDDLE) { m_panning = false; }
                         break;
                     case SDL_MOUSEMOTION: moveDrag(event.motion); break;
                     case SDL_MOUSEWHEEL: mouseWheel(event.wheel); break;
                     case SDL_DROPFILE:
-                        finishPendingMoves();
+                        finishPendingTransforms();
                         if (dropped && !m_choosingParent) {
                             const auto path = fs::u8path(dropped.get());
                             if (Tweny2::isTilemapAssetPath(path)) {
@@ -1313,6 +1382,7 @@ namespace {
         std::vector<SceneRow> m_rows;
         std::size_t m_firstRow = 0;
         std::optional<Drag> m_drag;
+        std::optional<RotationEdit> m_rotationDrag;
         std::optional<Nudge> m_nudge;
         std::optional<ScenePlaytest> m_playtest;
         Uint64 m_previousFrameTick = 0;
@@ -1322,6 +1392,7 @@ namespace {
         bool m_addingAsset = false;
         bool m_choosingParent = false;
         bool m_panning = false;
+        bool m_rotationTool = false;
         bool m_searchFocused = false;
         bool m_searchSelectAll = false;
         bool m_animationsPaused = false;

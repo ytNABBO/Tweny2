@@ -4,6 +4,23 @@
 #include <optional>
 
 namespace Tweny2SceneEditor {
+    inline constexpr int SCENE_ROTATION_RADIUS = 44;
+
+    bool sceneRotationHit(SDL_FPoint pivot, SDL_Point pointer, SDL_Rect canvas);
+
+    class SceneRotationDrag {
+    public:
+        SceneRotationDrag(SDL_FPoint pivot, SDL_Point pointer, float initialRotation);
+        void move(SDL_Point pointer);
+        std::optional<float> rotation(bool snap) const;
+
+    private:
+        SDL_FPoint m_pivot;
+        float m_initialRotation;
+        std::optional<double> m_previousAngle;
+        double m_delta = 0.0;
+    };
+
     struct SceneGridLines {
         double firstX;
         double firstY;

@@ -4,6 +4,7 @@
 #include "../editor/EditorView.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <locale>
@@ -242,7 +243,7 @@ namespace Tweny2SceneEditor {
         }
 
         void drawInspector(SDL_Renderer* renderer, const SceneLayout& layout, const SceneDocument& document,
-                           bool enabled) {
+                           bool enabled, const SceneRotationView& rotation) {
             const auto& panel = layout.inspector;
             fill(renderer, panel, PANEL);
             outline(renderer, panel, BORDER);
@@ -251,6 +252,8 @@ namespace Tweny2SceneEditor {
             drawText(renderer, "INSPECTOR", x, panel.y + 13, 2, TEXT, width);
             fill(renderer, {x, panel.y + 35, width, 1}, BORDER);
             const auto selected = document.selected();
+            drawButton(renderer, button(layout, SceneAction::Rotate), "ROTATE",
+                       enabled && selected.has_value(), enabled && selected.has_value() && rotation.enabled);
             if (!selected) {
                 drawText(renderer, "Select a node", x, panel.y + 53, 2, MUTED, width);
                 return;
@@ -265,7 +268,8 @@ namespace Tweny2SceneEditor {
             drawButton(renderer, button(layout, SceneAction::Transform), "EDIT TRANSFORM", enabled);
 
             drawProperty(renderer, x, panel.y + 146, width, "LOCAL POSITION X, Y", coordinates(transform.position));
-            drawProperty(renderer, x, panel.y + 184, width / 2, "ROTATION (DEG)", number(transform.rotation));
+            drawProperty(renderer, x, panel.y + 184, width / 2, "ROTATION (DEG)",
+                         number(rotation.previewAngle.value_or(transform.rotation)));
             drawProperty(renderer, x + width / 2, panel.y + 184, width / 2, "SCALE", number(transform.scale));
 
             drawText(renderer, node.visible ? "Visible" : "Hidden", x, panel.y + 235, 2, TEXT, width - 94);
@@ -302,16 +306,42 @@ namespace Tweny2SceneEditor {
             drawProperty(renderer, x, panel.y + 406, width, sprite.animation ? "FIRST FRAME" : "REGION", regionText);
         }
 
-        void drawCanvasHandle(SDL_Renderer* renderer, const SDL_Rect& canvas, SDL_FPoint anchor) {
-            if (!std::isfinite(anchor.x) || !std::isfinite(anchor.y) ||
-                anchor.x < canvas.x || anchor.x >= canvas.x + canvas.w ||
-                anchor.y < canvas.y || anchor.y >= canvas.y + canvas.h) {
-                return;
+        bool canvasContainsAnchor(const SDL_Rect& canvas, SDL_FPoint anchor) {
+            return std::isfinite(anchor.x) && std::isfinite(anchor.y) &&
+                   anchor.x >= canvas.x && anchor.x < canvas.x + canvas.w &&
+                   anchor.y >= canvas.y && anchor.y < canvas.y + canvas.h;
+        }
+
+        void drawRotationRing(SDL_Renderer* renderer, SDL_FPoint anchor) {
+            static const auto offsets = [] {
+                constexpr std::size_t segments = 64;
+                constexpr double turn = 6.283185307179586;
+                std::array<SDL_FPoint, segments + 1> points{};
+                for (std::size_t segment = 0; segment < segments; ++segment) {
+                    const double angle = turn * segment / segments;
+                    points[segment] = {static_cast<float>(std::cos(angle) * SCENE_ROTATION_RADIUS),
+                                       static_cast<float>(std::sin(angle) * SCENE_ROTATION_RADIUS)};
+                }
+                points.back() = points.front();
+                return points;
+            }();
+            auto points = offsets;
+            for (auto& point : points) {
+                point.x += anchor.x;
+                point.y += anchor.y;
             }
+            SDL_SetRenderDrawColor(renderer, ACCENT.r, ACCENT.g, ACCENT.b, ACCENT.a);
+            SDL_RenderDrawLinesF(renderer, points.data(), static_cast<int>(points.size()));
+        }
+
+        void drawCanvasHandles(SDL_Renderer* renderer, const SDL_Rect& canvas, SDL_FPoint anchor, bool rotate) {
             const int x = static_cast<int>(std::lround(anchor.x));
             const int y = static_cast<int>(std::lround(anchor.y));
             SDL_Rect inset{canvas.x + 1, canvas.y + 1, std::max(0, canvas.w - 2), std::max(0, canvas.h - 2)};
             SDL_RenderSetClipRect(renderer, &inset);
+            if (rotate) {
+                drawRotationRing(renderer, anchor);
+            }
             const SDL_Rect handle{x - HANDLE_RADIUS, y - HANDLE_RADIUS, 2 * HANDLE_RADIUS + 1, 2 * HANDLE_RADIUS + 1};
             fill(renderer, handle, WORKSPACE);
             outline(renderer, handle, ACCENT);
@@ -321,7 +351,8 @@ namespace Tweny2SceneEditor {
         }
 
         void drawFooter(SDL_Renderer* renderer, const SceneLayout& layout, std::string_view status,
-                        SceneViewMode mode, bool animationsPaused, float zoom, const SceneGridSettings& grid) {
+                        SceneViewMode mode, bool animationsPaused, float zoom, const SceneGridSettings& grid,
+                        bool rotate) {
             const int y = layout.height - FOOTER_HEIGHT + 10;
             fill(renderer, {0, y, layout.width, FOOTER_HEIGHT - 10}, PANEL);
             fill(renderer, {0, y, layout.width, 1}, BORDER);
@@ -342,7 +373,8 @@ namespace Tweny2SceneEditor {
             const auto zoomLabel = std::to_string(std::lround(zoom * 100.0f)) + "%";
             const int labelWidth = Tweny2Editor::Ui::textWidth(zoomLabel, 2);
             const int labelX = layout.width - MARGIN - labelWidth;
-            const auto hint = animationsPaused ? "Wheel zoom   Middle drag pan   F frame   Home reset   Space resume" :
+            const auto hint = rotate ? "Drag ring to rotate   Shift snaps by 15 degrees   Esc cancels" :
+                              animationsPaused ? "Wheel zoom   Middle drag pan   F frame   Home reset   Space resume" :
                                                  "Wheel zoom   Middle drag pan   F frame   Home reset   Space pause";
             drawText(renderer, hint, MARGIN, y + 28, 2, MUTED, labelX - 2 * MARGIN);
             drawText(renderer, zoomLabel, labelX, y + 28, 2, TEXT, labelWidth);
@@ -412,6 +444,9 @@ namespace Tweny2SceneEditor {
 
         const int inspectorX = layout.inspector.x + INSET;
         const int inspectorWidth = INSPECTOR_WIDTH - 2 * INSET;
+        const int rotateWidth = 82;
+        layout.buttons[buttonIndex(SceneAction::Rotate)] = {inspectorX + inspectorWidth - rotateWidth,
+                                                             WORKSPACE_Y + 6, rotateWidth, 26};
         layout.buttons[buttonIndex(SceneAction::Transform)] = {inspectorX, WORKSPACE_Y + 98, inspectorWidth, 30};
         layout.buttons[buttonIndex(SceneAction::ToggleVisible)] = {inspectorX + inspectorWidth - 80,
                                                                   WORKSPACE_Y + 227, 80, 30};
@@ -460,15 +495,18 @@ namespace Tweny2SceneEditor {
                          const std::vector<SceneRow>& rows, std::size_t firstRow,
                          std::optional<SDL_FPoint> anchor, SceneViewMode mode, bool animationsPaused,
                          float zoom, const SceneGridSettings& grid, bool hasCopiedBranch,
-                         std::optional<SceneSearchView> search, std::string_view status) {
+                         std::optional<SceneSearchView> search, SceneRotationView rotation, std::string_view status) {
         const bool playing = mode == SceneViewMode::Playing;
+        const bool editing = mode == SceneViewMode::Editing;
+        const bool visibleAnchor = anchor && canvasContainsAnchor(layout.canvas, *anchor);
+        const bool rotate = visibleAnchor && editing && rotation.enabled;
         drawToolbar(renderer, layout, document, mode);
         drawHierarchy(renderer, layout, document, rows, firstRow, mode, hasCopiedBranch, search);
-        drawInspector(renderer, layout, document, mode == SceneViewMode::Editing);
+        drawInspector(renderer, layout, document, editing, rotation);
         outline(renderer, layout.canvas, playing ? SPRITE : BORDER);
-        if (anchor) {
-            drawCanvasHandle(renderer, layout.canvas, *anchor);
+        if (visibleAnchor) {
+            drawCanvasHandles(renderer, layout.canvas, *anchor, rotate);
         }
-        drawFooter(renderer, layout, status, mode, animationsPaused, zoom, grid);
+        drawFooter(renderer, layout, status, mode, animationsPaused, zoom, grid, rotate);
     }
 }
